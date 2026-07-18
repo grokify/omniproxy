@@ -29,6 +29,7 @@ Universal HTTP/HTTPS proxy with MITM support for traffic capture and analysis.
 - **Forward Proxy** - HTTP proxy for routing traffic
 - **MITM Proxy** - HTTPS interception with automatic certificate generation
 - **Reverse Proxy** - Server-side proxy with Let's Encrypt/ACME support
+- **Mutual TLS (mTLS)** - Client certificate authentication with identity forwarding
 - **Traffic Capture** - Export to NDJSON, HAR, or IR formats
 - **Database Storage** - SQLite (team mode) or PostgreSQL (production mode)
 - **Request Filtering** - Include/exclude by host, path, or method
@@ -260,6 +261,12 @@ Server Flags:
       --redirect-http      Redirect HTTP to HTTPS (default true)
   -v, --verbose            Enable verbose logging
 
+Client Certificate (mTLS) Flags:
+      --client-ca strings  PEM file of CAs used to verify client certificates; repeatable
+      --client-auth string Client certificate mode: none, request, require-any,
+                           verify-if-given, require-and-verify
+                           (default: require-and-verify when --client-ca is set)
+
 Output Flags:
   -o, --output string      Output file for captured traffic
   -f, --format string      Output format: ndjson, json, har, ir (default "ndjson")
@@ -294,9 +301,53 @@ omniproxy reverse \
 sudo omniproxy reverse \
   --backend "api.example.com=http://localhost:3000" \
   --output traffic.ndjson
+
+# Mutual TLS: require every client to present a certificate signed by your CA
+sudo omniproxy reverse \
+  --backend "api.example.com=http://localhost:3000" \
+  --acme-email admin@example.com \
+  --client-ca /etc/omniproxy/client-ca.pem
 ```
 
 **Note:** Running on ports 80 and 443 typically requires root/sudo.
+
+#### Mutual TLS (mTLS)
+
+Passing `--client-ca` turns on client certificate authentication, defaulting to
+`require-and-verify` — the standard mTLS posture, where a connection is refused unless the
+client presents a certificate signed by one of the given CAs. Pass `--client-auth` to choose
+a different mode:
+
+| Mode | Behavior |
+|------|----------|
+| `none` | No client certificate is requested (default when no `--client-ca` is given) |
+| `request` | Requests a certificate but neither requires nor verifies it |
+| `require-any` | Requires a certificate but verifies it against nothing |
+| `verify-if-given` | Verifies a certificate against the CAs, but allows clients offering none |
+| `require-and-verify` | Requires a certificate and verifies it against the CAs |
+
+Once a client certificate has been verified, its identity is forwarded to the backend:
+
+| Header | Value |
+|--------|-------|
+| `X-Client-Cert-CN` | Subject common name |
+| `X-Client-Cert-Subject` | Full subject distinguished name |
+| `X-Client-Cert-Issuer` | Issuing CA distinguished name |
+| `X-Client-Cert-Serial` | Certificate serial number |
+
+These headers are always stripped from inbound requests before being set, so a client cannot
+impersonate an identity by sending them directly. They are populated only from a certificate
+that TLS actually verified against the CA pool — under `request` and `require-any`, which
+verify nothing, no identity is forwarded.
+
+Test a configured endpoint with cURL:
+
+```bash
+curl --cert client.pem --key client-key.pem https://api.example.com/
+```
+
+**Note:** the server certificate still comes from ACME/Let's Encrypt, so mTLS currently
+requires a publicly resolvable domain. Static server certificates are not yet supported.
 
 ### Config Commands
 
