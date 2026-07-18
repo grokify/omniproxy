@@ -100,6 +100,12 @@ type ReverseConfig struct {
 	ACMEStaging bool `yaml:"acmeStaging,omitempty"`
 	// RedirectHTTP redirects HTTP to HTTPS
 	RedirectHTTP bool `yaml:"redirectHTTP"`
+	// ClientCAPaths are PEM files holding the CAs used to verify client certificates (mTLS)
+	ClientCAPaths []string `yaml:"clientCAPaths,omitempty"`
+	// ClientAuth controls client certificate verification: none, request, require-any,
+	// verify-if-given, or require-and-verify. Defaults to require-and-verify when
+	// ClientCAPaths is set.
+	ClientAuth string `yaml:"clientAuth,omitempty"`
 }
 
 // BackendConfig holds backend server configuration.
