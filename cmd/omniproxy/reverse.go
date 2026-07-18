@@ -20,6 +20,8 @@ type reverseOptions struct {
 	acmeStaging    bool
 	verbose        bool
 	redirectHTTP   bool
+	clientCAs      []string
+	clientAuth     string
 	output         string
 	format         string
 	filterHeader   []string
@@ -84,6 +86,10 @@ Note: Running on ports 80 and 443 typically requires root/sudo.`,
 	// Server options
 	cmd.Flags().BoolVarP(&opts.verbose, "verbose", "v", false, "Enable verbose logging")
 	cmd.Flags().BoolVar(&opts.redirectHTTP, "redirect-http", true, "Redirect HTTP to HTTPS")
+
+	// Client certificate (mTLS) options
+	cmd.Flags().StringSliceVar(&opts.clientCAs, "client-ca", nil, "PEM file of CAs used to verify client certificates (mTLS); repeatable")
+	cmd.Flags().StringVar(&opts.clientAuth, "client-auth", "", "Client certificate mode: none, request, require-any, verify-if-given, require-and-verify (default: require-and-verify when --client-ca is set)")
 
 	// Output options
 	cmd.Flags().StringVarP(&opts.output, "output", "o", "", "Output file for captured traffic")
@@ -199,15 +205,17 @@ func runReverse(opts *reverseOptions) error {
 
 	// Setup reverse proxy
 	cfg := &reverseproxy.Config{
-		HTTPPort:     opts.httpPort,
-		HTTPSPort:    opts.httpsPort,
-		Backends:     backends,
-		ACMEEmail:    opts.acmeEmail,
-		ACMECacheDir: opts.acmeCacheDir,
-		ACMEStaging:  opts.acmeStaging,
-		Capturer:     capturer,
-		Verbose:      opts.verbose,
-		RedirectHTTP: opts.redirectHTTP,
+		HTTPPort:      opts.httpPort,
+		HTTPSPort:     opts.httpsPort,
+		Backends:      backends,
+		ACMEEmail:     opts.acmeEmail,
+		ACMECacheDir:  opts.acmeCacheDir,
+		ACMEStaging:   opts.acmeStaging,
+		Capturer:      capturer,
+		Verbose:       opts.verbose,
+		RedirectHTTP:  opts.redirectHTTP,
+		ClientCAPaths: opts.clientCAs,
+		ClientAuth:    reverseproxy.ClientAuthMode(opts.clientAuth),
 	}
 
 	rp, err := reverseproxy.New(cfg)
@@ -233,6 +241,13 @@ func runReverse(opts *reverseOptions) error {
 
 	if opts.redirectHTTP {
 		fmt.Printf("HTTP -> HTTPS redirect enabled\n")
+	}
+
+	if len(opts.clientCAs) > 0 {
+		fmt.Printf("\nClient certificate auth (mTLS): %s\n", rp.ClientAuthMode())
+		for _, ca := range opts.clientCAs {
+			fmt.Printf("  Client CA: %s\n", ca)
+		}
 	}
 
 	if opts.output != "" {
