@@ -4,6 +4,7 @@ package reverseproxy
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
@@ -55,6 +56,11 @@ type Config struct {
 	Verbose bool
 	// RedirectHTTP redirects HTTP to HTTPS
 	RedirectHTTP bool
+	// ClientCAPaths are PEM files holding the CAs used to verify client certificates (mTLS).
+	ClientCAPaths []string
+	// ClientAuth controls client certificate verification. It defaults to
+	// ClientAuthRequireAndVerify when ClientCAPaths is non-empty, and ClientAuthNone otherwise.
+	ClientAuth ClientAuthMode
 }
 
 // DefaultConfig returns default reverse proxy configuration.
@@ -74,6 +80,19 @@ type ReverseProxy struct {
 	proxies     map[string]*httputil.ReverseProxy
 	mu          sync.RWMutex
 	capturer    *capture.Capturer
+	clientCAs   *x509.CertPool
+	clientAuth  tls.ClientAuthType
+	// clientAuthMode is the resolved mode, which may differ from Config.ClientAuth
+	// when it was defaulted from ClientCAPaths.
+	clientAuthMode ClientAuthMode
+}
+
+// ClientAuthMode returns the resolved client certificate authentication mode.
+func (rp *ReverseProxy) ClientAuthMode() ClientAuthMode {
+	if rp.clientAuthMode == "" {
+		return ClientAuthNone
+	}
+	return rp.clientAuthMode
 }
 
 // New creates a new reverse proxy with the given configuration.
@@ -90,6 +109,35 @@ func New(cfg *Config) (*ReverseProxy, error) {
 		config:   cfg,
 		proxies:  make(map[string]*httputil.ReverseProxy),
 		capturer: cfg.Capturer,
+	}
+
+	// Setup client certificate authentication (mTLS). Configuring client CAs implies
+	// require-and-verify unless an explicit mode says otherwise.
+	clientAuthMode := cfg.ClientAuth
+	if clientAuthMode == "" && len(cfg.ClientCAPaths) > 0 {
+		clientAuthMode = ClientAuthRequireAndVerify
+	}
+
+	clientAuth, err := clientAuthMode.TLSClientAuthType()
+	if err != nil {
+		return nil, err
+	}
+	rp.clientAuth = clientAuth
+	rp.clientAuthMode = clientAuthMode
+
+	if clientAuthMode.RequiresCAPool() && len(cfg.ClientCAPaths) == 0 {
+		return nil, fmt.Errorf("client auth mode %q verifies client certificates but no client CAs were configured", clientAuthMode)
+	}
+
+	if len(cfg.ClientCAPaths) > 0 {
+		if !clientAuthMode.Enabled() {
+			return nil, fmt.Errorf("client CAs were configured but client auth mode is %q", clientAuthMode)
+		}
+		pool, err := loadClientCAs(cfg.ClientCAPaths)
+		if err != nil {
+			return nil, err
+		}
+		rp.clientCAs = pool
 	}
 
 	// Setup reverse proxies for each backend
@@ -126,6 +174,9 @@ func New(cfg *Config) (*ReverseProxy, error) {
 			if req.TLS == nil {
 				req.Header.Set("X-Forwarded-Proto", "http")
 			}
+
+			// Forward the verified client identity, and strip any the caller sent.
+			setClientCertHeaders(req)
 		}
 
 		rp.proxies[backend.Host] = proxy
@@ -276,12 +327,15 @@ func (rp *ReverseProxy) ListenAndServe() error {
 	return <-errChan
 }
 
-// TLSConfig returns the TLS configuration with ACME support.
+// TLSConfig returns the TLS configuration with ACME support, including client
+// certificate verification (mTLS) when configured.
 func (rp *ReverseProxy) TLSConfig() *tls.Config {
 	return &tls.Config{
 		GetCertificate: rp.certManager.GetCertificate,
 		NextProtos:     []string{"h2", "http/1.1"},
 		MinVersion:     tls.VersionTLS12,
+		ClientAuth:     rp.clientAuth,
+		ClientCAs:      rp.clientCAs,
 	}
 }
 
