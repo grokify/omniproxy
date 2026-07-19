@@ -103,6 +103,24 @@ func (ca *testCA) issue(t *testing.T, cn string, ips []net.IP, extKeyUsage x509.
 	}
 }
 
+// encodeKeyPair returns the PEM encodings of a certificate and its private key.
+func encodeKeyPair(t *testing.T, cert tls.Certificate) (certPEM, keyPEM []byte) {
+	t.Helper()
+
+	certPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+
+	key, ok := cert.PrivateKey.(*ecdsa.PrivateKey)
+	if !ok {
+		t.Fatalf("unexpected private key type %T", cert.PrivateKey)
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("marshal EC key: %v", err)
+	}
+	keyPEM = pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
+	return certPEM, keyPEM
+}
+
 func mustParse(t *testing.T, der []byte) *x509.Certificate {
 	t.Helper()
 
