@@ -238,6 +238,7 @@ func TestNewClientAuthResolution(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.cfg.ACMECacheDir = t.TempDir()
+			tt.cfg.RedirectHTTP = true
 
 			rp, err := New(tt.cfg)
 			if tt.wantErr {
@@ -267,6 +268,39 @@ func TestNewClientAuthResolution(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestClientAuthRequiresHTTPRedirect guards a bypass: when RedirectHTTP is false the
+// plain HTTP listener serves the proxy handler directly, so a request that never
+// completed a TLS handshake would reach the backend with no certificate checked at all.
+// Configuration that would expose such a path must be refused at startup.
+func TestClientAuthRequiresHTTPRedirect(t *testing.T) {
+	ca := newTestCA(t, "Test CA")
+	caPath := ca.writePEM(t)
+	backends := []Backend{{Host: "example.com", Target: "http://localhost:3000"}}
+
+	t.Run("client auth without redirect is rejected", func(t *testing.T) {
+		_, err := New(&Config{
+			Backends:      backends,
+			ClientCAPaths: []string{caPath},
+			RedirectHTTP:  false,
+			ACMECacheDir:  t.TempDir(),
+		})
+		if err == nil {
+			t.Fatal("expected error for client auth with HTTP serving enabled, got none")
+		}
+	})
+
+	// Without client auth there is nothing to bypass, so plain HTTP stays allowed.
+	t.Run("no client auth permits HTTP serving", func(t *testing.T) {
+		if _, err := New(&Config{
+			Backends:     backends,
+			RedirectHTTP: false,
+			ACMECacheDir: t.TempDir(),
+		}); err != nil {
+			t.Fatalf("New: %v", err)
+		}
+	})
 }
 
 // TestSetClientCertHeadersStripsSpoofed is the security-critical case: a client that
@@ -358,6 +392,7 @@ func TestReverseProxyMTLSEndToEnd(t *testing.T) {
 	rp, err := New(&Config{
 		Backends:      []Backend{{Host: "127.0.0.1", Target: backend.URL}},
 		ClientCAPaths: []string{caPath},
+		RedirectHTTP:  true,
 		ACMECacheDir:  t.TempDir(),
 	})
 	if err != nil {

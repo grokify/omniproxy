@@ -129,6 +129,13 @@ func New(cfg *Config) (*ReverseProxy, error) {
 		return nil, fmt.Errorf("client auth mode %q verifies client certificates but no client CAs were configured", clientAuthMode)
 	}
 
+	// Serving requests on the plain HTTP port would hand backends traffic that never
+	// completed a TLS handshake, bypassing client authentication entirely. Fail closed
+	// rather than silently offering an unauthenticated path to a protected backend.
+	if clientAuthMode.Enabled() && !cfg.RedirectHTTP {
+		return nil, fmt.Errorf("client auth mode %q requires RedirectHTTP, otherwise the HTTP port proxies to backends without verifying client certificates", clientAuthMode)
+	}
+
 	if len(cfg.ClientCAPaths) > 0 {
 		if !clientAuthMode.Enabled() {
 			return nil, fmt.Errorf("client CAs were configured but client auth mode is %q", clientAuthMode)
