@@ -373,6 +373,52 @@ func TestSetClientCertHeadersStripsSpoofed(t *testing.T) {
 	})
 }
 
+func TestSanitizeConnectionHeader(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"absent", nil, nil},
+		{"unrelated tokens preserved", []string{"keep-alive"}, []string{"keep-alive"}},
+		{"identity token removed", []string{"X-Client-Cert-CN"}, nil},
+		{
+			name: "identity tokens removed, others kept",
+			in:   []string{"keep-alive, X-Client-Cert-CN, Upgrade"},
+			want: []string{"keep-alive, Upgrade"},
+		},
+		// Header names are case-insensitive, so a lowercase token must not slip through.
+		{"lowercase token removed", []string{"x-client-cert-cn"}, nil},
+		{"mixed case token removed", []string{"X-CLIENT-CERT-SUBJECT"}, nil},
+		{
+			name: "multiple header values",
+			in:   []string{"X-Client-Cert-CN", "close"},
+			want: []string{"close"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := http.Header{}
+			for _, v := range tt.in {
+				h.Add("Connection", v)
+			}
+
+			sanitizeConnectionHeader(h)
+
+			got := h.Values("Connection")
+			if len(got) != len(tt.want) {
+				t.Fatalf("Connection = %q, want %q", got, tt.want)
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("Connection[%d] = %q, want %q", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
 // TestReverseProxyMTLSEndToEnd drives a real TLS handshake through the proxy to confirm
 // the client auth settings are actually enforced and the identity reaches the backend.
 func TestReverseProxyMTLSEndToEnd(t *testing.T) {
@@ -434,6 +480,34 @@ func TestReverseProxyMTLSEndToEnd(t *testing.T) {
 		}
 		if got := resp.Header.Get(echoHeader); got != "trusted-client" {
 			t.Errorf("backend saw client CN %q, want %q", got, "trusted-client")
+		}
+	})
+
+	// A client must not be able to suppress its own verified identity. httputil deletes
+	// every header named in Connection after the request is rewritten, so identity
+	// attached naively would be strippable on demand — and a backend that reads a missing
+	// identity header as trusted internal traffic would grant more access, not less.
+	t.Run("client cannot suppress its identity via the Connection header", func(t *testing.T) {
+		clientCert := ca.issue(t, "trusted-client", nil, x509.ExtKeyUsageClientAuth)
+		client := newTLSClient(roots, &clientCert)
+
+		req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		req.Header.Set("Connection", "X-Client-Cert-CN, X-Client-Cert-Subject")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("request failed: %v", err)
+		}
+		defer resp.Body.Close()
+		if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+
+		if got := resp.Header.Get(echoHeader); got != "trusted-client" {
+			t.Errorf("backend saw client CN %q, want %q — identity was suppressed", got, "trusted-client")
 		}
 	})
 

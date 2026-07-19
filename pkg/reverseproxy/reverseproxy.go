@@ -181,9 +181,6 @@ func New(cfg *Config) (*ReverseProxy, error) {
 			if req.TLS == nil {
 				req.Header.Set("X-Forwarded-Proto", "http")
 			}
-
-			// Forward the verified client identity, and strip any the caller sent.
-			setClientCertHeaders(req)
 		}
 
 		rp.proxies[backend.Host] = proxy
@@ -210,6 +207,11 @@ func New(cfg *Config) (*ReverseProxy, error) {
 
 // ServeHTTP implements the http.Handler interface.
 func (rp *ReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Attach the verified client identity, and strip any the caller sent, before the
+	// request is captured or proxied so that both see the authenticated identity rather
+	// than a claimed one.
+	setClientCertHeaders(r)
+
 	// Find matching backend
 	proxy := rp.findProxy(r.Host)
 	if proxy == nil {
