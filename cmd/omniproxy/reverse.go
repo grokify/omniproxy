@@ -22,6 +22,10 @@ type reverseOptions struct {
 	redirectHTTP   bool
 	clientCAs      []string
 	clientAuth     string
+	backendCert    string
+	backendKey     string
+	backendCA      string
+	backendInsec   bool
 	output         string
 	format         string
 	filterHeader   []string
@@ -91,6 +95,12 @@ Note: Running on ports 80 and 443 typically requires root/sudo.`,
 	cmd.Flags().StringSliceVar(&opts.clientCAs, "client-ca", nil, "PEM file of CAs used to verify client certificates (mTLS); repeatable. Every certificate signed by these CAs reaches every backend, so use a CA dedicated to this proxy rather than an organization-wide one")
 	cmd.Flags().StringVar(&opts.clientAuth, "client-auth", "", "Client certificate mode: none, request, require-any, verify-if-given, require-and-verify (default: require-and-verify when --client-ca is set)")
 
+	// Backend mutual TLS options (presenting a certificate to an HTTPS backend)
+	cmd.Flags().StringVar(&opts.backendCert, "backend-cert", "", "PEM client certificate to present to HTTPS backends that require mTLS")
+	cmd.Flags().StringVar(&opts.backendKey, "backend-key", "", "PEM private key for --backend-cert (defaults to the certificate file if it contains the key)")
+	cmd.Flags().StringVar(&opts.backendCA, "backend-ca", "", "PEM bundle of CAs used to verify backend server certificates (defaults to the system trust store)")
+	cmd.Flags().BoolVar(&opts.backendInsec, "backend-insecure", false, "Skip verification of backend server certificates (UNSAFE; for self-signed dev backends only)")
+
 	// Output options
 	cmd.Flags().StringVarP(&opts.output, "output", "o", "", "Output file for captured traffic")
 	cmd.Flags().StringVarP(&opts.format, "format", "f", "ndjson", "Output format: ndjson, json, har, ir")
@@ -128,6 +138,17 @@ func runReverse(opts *reverseOptions) error {
 			Host:        host,
 			Target:      target,
 			StripPrefix: opts.stripPrefix,
+		}
+
+		// Apply backend mTLS options to every backend, mirroring how --strip-prefix is
+		// applied globally. Per-backend configuration is available via the config file.
+		if opts.backendCert != "" || opts.backendKey != "" || opts.backendCA != "" || opts.backendInsec {
+			backend.TLS = &reverseproxy.BackendTLS{
+				CertFile:           opts.backendCert,
+				KeyFile:            opts.backendKey,
+				CAFile:             opts.backendCA,
+				InsecureSkipVerify: opts.backendInsec,
+			}
 		}
 
 		// Parse additional headers
@@ -247,6 +268,16 @@ func runReverse(opts *reverseOptions) error {
 		fmt.Printf("\nClient certificate auth (mTLS): %s\n", rp.ClientAuthMode())
 		for _, ca := range opts.clientCAs {
 			fmt.Printf("  Client CA: %s\n", ca)
+		}
+	}
+
+	if opts.backendCert != "" || opts.backendInsec {
+		fmt.Printf("\nBackend mTLS:\n")
+		if opts.backendCert != "" {
+			fmt.Printf("  Client cert: %s\n", opts.backendCert)
+		}
+		if opts.backendInsec {
+			fmt.Printf("  WARNING: backend certificate verification is DISABLED (--backend-insecure)\n")
 		}
 	}
 
