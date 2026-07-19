@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -183,7 +184,8 @@ func New(cfg *Config) (*ReverseProxy, error) {
 			}
 		}
 
-		rp.proxies[backend.Host] = proxy
+		// Normalized at registration so lookups match regardless of configured casing.
+		rp.proxies[normalizeHost(backend.Host)] = proxy
 	}
 
 	// Setup ACME certificate manager
@@ -243,32 +245,45 @@ func (rp *ReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// normalizeHost strips any port and lowercases the host, so that matching does not depend
+// on the casing a client happens to send. Hostnames are case-insensitive per RFC 4343.
+func normalizeHost(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
 // findProxy finds the reverse proxy for a given host.
 func (rp *ReverseProxy) findProxy(host string) *httputil.ReverseProxy {
 	rp.mu.RLock()
 	defer rp.mu.RUnlock()
 
-	// Strip port from host
-	if idx := strings.LastIndex(host, ":"); idx > 0 {
-		host = host[:idx]
-	}
+	host = normalizeHost(host)
 
-	// Try exact match first
+	// An exact match always wins over a wildcard.
 	if proxy, ok := rp.proxies[host]; ok {
 		return proxy
 	}
 
-	// Try wildcard matches
+	// Otherwise the most specific wildcard wins. Returning the first match instead would
+	// be nondeterministic: Go randomizes map iteration order, so with both "*.example.com"
+	// and "*.api.example.com" configured, the same hostname would reach different backends
+	// on different requests.
+	var bestPattern string
+	var bestProxy *httputil.ReverseProxy
+
 	for pattern, proxy := range rp.proxies {
-		if strings.HasPrefix(pattern, "*.") {
-			suffix := pattern[1:] // Remove *
-			if strings.HasSuffix(host, suffix) {
-				return proxy
-			}
+		if !strings.HasPrefix(pattern, "*.") {
+			continue
+		}
+		suffix := pattern[1:] // Keep the leading dot so "*.example.com" cannot match "myexample.com"
+		if strings.HasSuffix(host, suffix) && len(pattern) > len(bestPattern) {
+			bestPattern, bestProxy = pattern, proxy
 		}
 	}
 
-	return nil
+	return bestProxy
 }
 
 // errorHandler handles proxy errors.
