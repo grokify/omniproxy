@@ -323,7 +323,7 @@ a different mode:
 | `none` | No client certificate is requested (default when no `--client-ca` is given) |
 | `request` | Requests a certificate but neither requires nor verifies it |
 | `require-any` | Requires a certificate but verifies it against nothing |
-| `verify-if-given` | Verifies a certificate against the CAs, but allows clients offering none |
+| `verify-if-given` | Verifies a certificate against the CAs, but **admits clients offering none** |
 | `require-and-verify` | Requires a certificate and verifies it against the CAs |
 
 Once a client certificate has been verified, its identity is forwarded to the backend:

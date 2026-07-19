@@ -88,7 +88,7 @@ Note: Running on ports 80 and 443 typically requires root/sudo.`,
 	cmd.Flags().BoolVar(&opts.redirectHTTP, "redirect-http", true, "Redirect HTTP to HTTPS")
 
 	// Client certificate (mTLS) options
-	cmd.Flags().StringSliceVar(&opts.clientCAs, "client-ca", nil, "PEM file of CAs used to verify client certificates (mTLS); repeatable")
+	cmd.Flags().StringSliceVar(&opts.clientCAs, "client-ca", nil, "PEM file of CAs used to verify client certificates (mTLS); repeatable. Every certificate signed by these CAs reaches every backend, so use a CA dedicated to this proxy rather than an organization-wide one")
 	cmd.Flags().StringVar(&opts.clientAuth, "client-auth", "", "Client certificate mode: none, request, require-any, verify-if-given, require-and-verify (default: require-and-verify when --client-ca is set)")
 
 	// Output options
