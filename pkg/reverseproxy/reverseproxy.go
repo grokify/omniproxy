@@ -35,6 +35,8 @@ type Backend struct {
 	AddHeaders map[string]string `yaml:"addHeaders,omitempty"`
 	// HealthCheck is the health check path
 	HealthCheck string `yaml:"healthCheck,omitempty"`
+	// TLS configures the client presented to an HTTPS backend that requires mutual TLS.
+	TLS *BackendTLS `yaml:"tls,omitempty"`
 }
 
 // Config holds reverse proxy configuration.
@@ -157,6 +159,18 @@ func New(cfg *Config) (*ReverseProxy, error) {
 
 		proxy := httputil.NewSingleHostReverseProxy(targetURL)
 		proxy.ErrorHandler = rp.errorHandler
+
+		// Present a client certificate to the backend when it requires mutual TLS.
+		if err := backend.TLS.validateForTarget(backend.Target); err != nil {
+			return nil, fmt.Errorf("backend %q: %w", backend.Host, err)
+		}
+		if backend.TLS.configured() {
+			transport, err := backend.TLS.transport()
+			if err != nil {
+				return nil, fmt.Errorf("backend %q: %w", backend.Host, err)
+			}
+			proxy.Transport = transport
+		}
 
 		// Customize director to add headers and strip prefix
 		originalDirector := proxy.Director
