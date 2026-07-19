@@ -120,6 +120,20 @@ type BackendConfig struct {
 	AddHeaders map[string]string `yaml:"addHeaders,omitempty"`
 	// HealthCheck is the health check path
 	HealthCheck string `yaml:"healthCheck,omitempty"`
+	// TLS configures the client certificate presented to an HTTPS backend requiring mTLS
+	TLS *BackendTLSConfig `yaml:"tls,omitempty"`
+}
+
+// BackendTLSConfig configures the TLS client used to reach an HTTPS backend.
+type BackendTLSConfig struct {
+	// CertFile is the PEM client certificate to present to the backend
+	CertFile string `yaml:"certFile,omitempty"`
+	// KeyFile is the PEM private key for CertFile (defaults to CertFile if it holds both)
+	KeyFile string `yaml:"keyFile,omitempty"`
+	// CAFile is a PEM bundle of CAs used to verify the backend server certificate
+	CAFile string `yaml:"caFile,omitempty"`
+	// InsecureSkipVerify disables backend certificate verification (UNSAFE; dev only)
+	InsecureSkipVerify bool `yaml:"insecureSkipVerify,omitempty"`
 }
 
 // DefaultConfig returns the default configuration.
