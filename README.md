@@ -29,7 +29,7 @@ Universal HTTP/HTTPS proxy with MITM support for traffic capture and analysis.
 - **Forward Proxy** - HTTP proxy for routing traffic
 - **MITM Proxy** - HTTPS interception with automatic certificate generation
 - **Reverse Proxy** - Server-side proxy with Let's Encrypt/ACME support
-- **Mutual TLS (mTLS)** - Client certificate authentication with identity forwarding
+- **Mutual TLS (mTLS)** - Client certificate authentication, plus presenting client certificates to mTLS backends
 - **Traffic Capture** - Export to NDJSON, HAR, or IR formats
 - **Database Storage** - SQLite (team mode) or PostgreSQL (production mode)
 - **Request Filtering** - Include/exclude by host, path, or method
@@ -267,6 +267,12 @@ Client Certificate (mTLS) Flags:
                            verify-if-given, require-and-verify
                            (default: require-and-verify when --client-ca is set)
 
+Backend mTLS Flags:
+      --backend-cert string PEM client certificate to present to HTTPS backends requiring mTLS
+      --backend-key string  PEM private key for --backend-cert (defaults to the cert file)
+      --backend-ca string   PEM CA bundle to verify backend server certificates
+      --backend-insecure    Skip backend certificate verification (UNSAFE; dev only)
+
 Output Flags:
   -o, --output string      Output file for captured traffic
   -f, --format string      Output format: ndjson, json, har, ir (default "ndjson")
@@ -361,6 +367,48 @@ curl --cert client.pem --key client-key.pem https://api.example.com/
 
 **Note:** the server certificate still comes from ACME/Let's Encrypt, so mTLS currently
 requires a publicly resolvable domain. Static server certificates are not yet supported.
+
+#### Backend mTLS (presenting a certificate to the upstream)
+
+The flags above authenticate incoming clients. The `--backend-*` flags do the reverse: they
+present a client certificate **to** an HTTPS backend that itself enforces mutual TLS, so the
+proxy can front services deployed in a service mesh or zero-trust network while exposing plain
+HTTP/HTTPS to callers.
+
+```bash
+# Front an mTLS-protected backend, verifying its server certificate against a private CA
+sudo omniproxy reverse \
+  --backend "app.example.com=https://internal-svc:8443" \
+  --acme-email admin@example.com \
+  --backend-cert /etc/certs/client.pem \
+  --backend-ca /etc/certs/internal-ca.pem
+
+# Local development against a self-signed backend
+omniproxy reverse \
+  --http-port 8080 --https-port 8443 \
+  --backend "localhost:8443=https://localhost:9443" \
+  --backend-cert /etc/certs/client.pem \
+  --backend-insecure
+```
+
+Per-backend configuration is available in the config file:
+
+```yaml
+reverse:
+  backends:
+    - host: app.example.com
+      target: https://internal-svc:8443
+      tls:
+        certFile: /etc/certs/client.pem
+        keyFile: /etc/certs/client-key.pem   # optional; defaults to certFile
+        caFile: /etc/certs/internal-ca.pem
+        insecureSkipVerify: false
+```
+
+Backend TLS options only apply to `https://` targets; setting them on a plain `http://`
+target is rejected at startup rather than silently ignored. `--backend-insecure` disables
+verification of the backend's server certificate and is intended only for self-signed
+development backends — never use it in production.
 
 ### Config Commands
 
