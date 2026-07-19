@@ -340,6 +340,19 @@ impersonate an identity by sending them directly. They are populated only from a
 that TLS actually verified against the CA pool — under `request` and `require-any`, which
 verify nothing, no identity is forwarded.
 
+##### Security notes
+
+- **`--redirect-http` must stay enabled.** With `--redirect-http=false` the plain HTTP port
+  serves the proxy directly, and requests arriving there complete no TLS handshake — they
+  would reach backends with no certificate checked. Enabling client authentication alongside
+  `--redirect-http=false` is refused at startup rather than silently exposing that path.
+- **Verification is authentication, not authorization.** Any certificate signed by one of the
+  configured CAs is accepted for every backend. Use a CA dedicated to this proxy; do not point
+  `--client-ca` at a public or organization-wide CA, which would admit any certificate it ever
+  issued. Per-identity access rules are not yet supported.
+- **No revocation checking.** Revoked-but-unexpired certificates are still accepted, as neither
+  CRL nor OCSP is consulted. Keep client certificate lifetimes short.
+
 Test a configured endpoint with cURL:
 
 ```bash
