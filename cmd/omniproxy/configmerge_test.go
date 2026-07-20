@@ -134,6 +134,13 @@ func TestApplyServeConfigPrecedence(t *testing.T) {
 	cfg.MITM.Enabled = false
 	cfg.Upstream = "http://config-proxy:8080"
 	cfg.Filter.IncludeHosts = []string{"api.example.com"}
+	cfg.Capture.SkipBinary = false
+	cfg.Observability.Metrics = true
+	cfg.Observability.MetricsPort = 9090
+	cfg.Storage.DatabaseURL = "sqlite://traffic.db"
+	cfg.Storage.Async.QueueSize = 42
+	cfg.Storage.Async.BatchSize = 7
+	cfg.Storage.Async.Workers = 3
 
 	t.Run("unset flags take config values", func(t *testing.T) {
 		opts := &serveOptions{}
@@ -155,6 +162,21 @@ func TestApplyServeConfigPrecedence(t *testing.T) {
 		}
 		if len(opts.includeHosts) != 1 || opts.includeHosts[0] != "api.example.com" {
 			t.Errorf("includeHosts = %v, want config value", opts.includeHosts)
+		}
+		if opts.skipBinary {
+			t.Error("skipBinary = true, want false (from config)")
+		}
+		if !opts.enableMetrics {
+			t.Error("enableMetrics = false, want true (from config)")
+		}
+		if opts.metricsPort != 9090 {
+			t.Errorf("metricsPort = %d, want 9090 (from config)", opts.metricsPort)
+		}
+		if opts.db != "sqlite://traffic.db" {
+			t.Errorf("db = %q, want config value", opts.db)
+		}
+		if opts.asyncQueue != 42 || opts.asyncBatchSize != 7 || opts.asyncWorkers != 3 {
+			t.Errorf("async = %d/%d/%d, want 42/7/3 (from config)", opts.asyncQueue, opts.asyncBatchSize, opts.asyncWorkers)
 		}
 	})
 
