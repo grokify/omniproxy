@@ -122,8 +122,29 @@ func applyServeConfig(cmd *cobra.Command, opts *serveOptions, cfg *config.Config
 	if !changed(cmd, "filter-header") {
 		opts.filterHeader = cfg.Capture.FilterHeaders
 	}
+	if !changed(cmd, "skip-binary") {
+		opts.skipBinary = cfg.Capture.SkipBinary
+	}
 	if !changed(cmd, "upstream") {
 		opts.upstream = cfg.Upstream
+	}
+	if !changed(cmd, "metrics") {
+		opts.enableMetrics = cfg.Observability.Metrics
+	}
+	if !changed(cmd, "metrics-port") {
+		opts.metricsPort = cfg.Observability.MetricsPort
+	}
+	if !changed(cmd, "db") {
+		opts.db = cfg.Storage.DatabaseURL
+	}
+	if !changed(cmd, "async-queue") {
+		opts.asyncQueue = cfg.Storage.Async.QueueSize
+	}
+	if !changed(cmd, "async-batch") {
+		opts.asyncBatchSize = cfg.Storage.Async.BatchSize
+	}
+	if !changed(cmd, "async-workers") {
+		opts.asyncWorkers = cfg.Storage.Async.Workers
 	}
 	applyFilterConfig(cmd, cfg.Filter,
 		&opts.includeHosts, &opts.excludeHosts,

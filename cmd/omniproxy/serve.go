@@ -158,8 +158,10 @@ func registerServeFlags(cmd *cobra.Command, opts *serveOptions) {
 
 func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	// A config file, when given, is the base; explicitly-set flags override it.
+	var cfg *config.Config
 	if opts.configPath != "" {
-		cfg, err := config.Load(opts.configPath)
+		var err error
+		cfg, err = config.Load(opts.configPath)
 		if err != nil {
 			return err
 		}
@@ -235,6 +237,13 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	capturerCfg := capture.DefaultConfig()
 	capturerCfg.Filter = filter
 	capturerCfg.SkipBinary = opts.skipBinary
+
+	// Body/header capture settings have no flags; take them from the config when present.
+	if cfg != nil {
+		capturerCfg.IncludeHeaders = cfg.Capture.IncludeHeaders
+		capturerCfg.IncludeBody = cfg.Capture.IncludeBody
+		capturerCfg.MaxBodySize = cfg.Capture.MaxBodySize
+	}
 
 	if opts.output != "" {
 		outputFile, err = os.Create(opts.output)

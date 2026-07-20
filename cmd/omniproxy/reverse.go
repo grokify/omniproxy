@@ -179,6 +179,14 @@ func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
 		capturerCfg.Output = outputFile
 		capturerCfg.Filter = filter
 
+		// Body/header capture settings have no flags; take them from the config when present.
+		if cfg != nil {
+			capturerCfg.IncludeHeaders = cfg.Capture.IncludeHeaders
+			capturerCfg.IncludeBody = cfg.Capture.IncludeBody
+			capturerCfg.MaxBodySize = cfg.Capture.MaxBodySize
+			capturerCfg.SkipBinary = cfg.Capture.SkipBinary
+		}
+
 		switch opts.format {
 		case "ndjson":
 			capturerCfg.Format = capture.FormatNDJSON
