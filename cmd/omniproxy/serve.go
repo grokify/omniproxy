@@ -12,6 +12,7 @@ import (
 	"github.com/grokify/omniproxy/pkg/backend"
 	"github.com/grokify/omniproxy/pkg/ca"
 	"github.com/grokify/omniproxy/pkg/capture"
+	"github.com/grokify/omniproxy/pkg/config"
 	"github.com/grokify/omniproxy/pkg/observability"
 	"github.com/grokify/omniproxy/pkg/proxy"
 	"github.com/spf13/cobra"
@@ -52,6 +53,9 @@ type serveOptions struct {
 	asyncQueue     int
 	asyncBatchSize int
 	asyncWorkers   int
+
+	// Config file
+	configPath string
 }
 
 func newServeCmd() *cobra.Command {
@@ -95,10 +99,17 @@ Examples:
   # Enable Prometheus metrics
   omniproxy serve --metrics-port 9090`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runServe(opts)
+			return runServe(cmd, opts)
 		},
 	}
 
+	registerServeFlags(cmd, opts)
+	return cmd
+}
+
+// registerServeFlags binds the serve command's flags to opts. It is separated from command
+// construction so tests can bind the same flags to their own opts.
+func registerServeFlags(cmd *cobra.Command, opts *serveOptions) {
 	// Basic options
 	cmd.Flags().IntVarP(&opts.port, "port", "p", 8080, "Port to listen on")
 	cmd.Flags().StringVar(&opts.host, "host", "127.0.0.1", "Host to bind to")
@@ -141,10 +152,20 @@ Examples:
 	cmd.Flags().IntVar(&opts.asyncBatchSize, "async-batch", 100, "Async batch size")
 	cmd.Flags().IntVar(&opts.asyncWorkers, "async-workers", 2, "Number of async workers")
 
-	return cmd
+	// Config file
+	cmd.Flags().StringVar(&opts.configPath, "config", "", "Path to a YAML config file; explicitly set flags override its values")
 }
 
-func runServe(opts *serveOptions) error {
+func runServe(cmd *cobra.Command, opts *serveOptions) error {
+	// A config file, when given, is the base; explicitly-set flags override it.
+	if opts.configPath != "" {
+		cfg, err := config.Load(opts.configPath)
+		if err != nil {
+			return err
+		}
+		applyServeConfig(cmd, opts, cfg)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
