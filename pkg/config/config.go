@@ -76,12 +76,33 @@ type CaptureConfig struct {
 	SkipBinary bool `yaml:"skipBinary"`
 }
 
-// ObservabilityConfig holds metrics and health endpoint configuration.
+// ObservabilityConfig holds metrics, tracing, logging, and health configuration.
+// It maps onto observops.Setup, which wires the OpenTelemetry providers and exporters.
 type ObservabilityConfig struct {
-	// Metrics enables Prometheus metrics (requires MetricsPort)
+	// Metrics enables the Prometheus pull metrics endpoint (requires MetricsPort)
 	Metrics bool `yaml:"metrics"`
 	// MetricsPort is the port for metrics/health endpoints (0 = disabled)
 	MetricsPort int `yaml:"metricsPort"`
+	// Traces enables distributed tracing (exported when OTLP.Endpoint is set)
+	Traces bool `yaml:"traces"`
+	// Logs exports structured logs via OpenTelemetry (requires OTLP.Endpoint)
+	Logs bool `yaml:"logs"`
+	// TraceSampleRatio is the head sampling ratio for traces (0..1, default 1.0)
+	TraceSampleRatio float64 `yaml:"traceSampleRatio"`
+	// ServiceName identifies this service in telemetry (default "omniproxy")
+	ServiceName string `yaml:"serviceName,omitempty"`
+	// ServiceVersion identifies this build in telemetry
+	ServiceVersion string `yaml:"serviceVersion,omitempty"`
+	// OTLP configures push export to an OpenTelemetry collector.
+	OTLP OTLPConfig `yaml:"otlp"`
+}
+
+// OTLPConfig configures OTLP push export.
+type OTLPConfig struct {
+	// Endpoint is the OTLP gRPC collector address (host:port). Empty disables OTLP push.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	// Insecure sends OTLP over plaintext gRPC (for local collectors without TLS).
+	Insecure bool `yaml:"insecure"`
 }
 
 // StorageConfig holds traffic storage configuration.
@@ -206,8 +227,12 @@ func DefaultConfig() *Config {
 		},
 		Filter: FilterConfig{},
 		Observability: ObservabilityConfig{
-			Metrics:     false,
-			MetricsPort: 0,
+			Metrics:          false,
+			MetricsPort:      0,
+			Traces:           false,
+			Logs:             false,
+			TraceSampleRatio: 1.0,
+			ServiceName:      "omniproxy",
 		},
 		Storage: StorageConfig{
 			Async: AsyncConfig{
