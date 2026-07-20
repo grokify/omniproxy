@@ -67,7 +67,7 @@ func (s *OAuthService) RegisterProvider(provider *OAuthProvider) {
 
 // ConfigureGoogle configures Google OAuth.
 func (s *OAuthService) ConfigureGoogle(clientID, clientSecret, redirectURL string) {
-	s.RegisterProvider(&OAuthProvider{
+	s.RegisterProvider(&OAuthProvider{ //nolint:gosec // G101: ClientID/ClientSecret are set from caller-supplied parameters, not hardcoded literals
 		Name:         "google",
 		ClientID:     clientID,
 		ClientSecret: clientSecret,
@@ -81,7 +81,7 @@ func (s *OAuthService) ConfigureGoogle(clientID, clientSecret, redirectURL strin
 
 // ConfigureGitHub configures GitHub OAuth.
 func (s *OAuthService) ConfigureGitHub(clientID, clientSecret, redirectURL string) {
-	s.RegisterProvider(&OAuthProvider{
+	s.RegisterProvider(&OAuthProvider{ //nolint:gosec // G101: ClientID/ClientSecret are set from caller-supplied parameters, not hardcoded literals
 		Name:         "github",
 		ClientID:     clientID,
 		ClientSecret: clientSecret,

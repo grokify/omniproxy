@@ -176,7 +176,7 @@ func (s *Service) ValidateSession(ctx context.Context, token string) (*ent.User,
 	}
 
 	// Update last active time (async, don't block)
-	go func() {
+	go func() { //nolint:gosec // G118: requires independent cancellation from request — ValidateSession returns immediately after this, so ctx would already be ending/cancelled
 		if err := s.client.Session.UpdateOne(sess).
 			SetLastActiveAt(time.Now()).
 			Exec(context.Background()); err != nil {
