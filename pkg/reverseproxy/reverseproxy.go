@@ -64,6 +64,9 @@ type Config struct {
 	// ClientAuth controls client certificate verification. It defaults to
 	// ClientAuthRequireAndVerify when ClientCAPaths is non-empty, and ClientAuthNone otherwise.
 	ClientAuth ClientAuthMode
+	// Middleware optionally wraps the request-serving handler, e.g. for telemetry. It is
+	// applied on the HTTPS listener, and on the HTTP listener when RedirectHTTP is false.
+	Middleware func(http.Handler) http.Handler
 }
 
 // DefaultConfig returns default reverse proxy configuration.
@@ -312,6 +315,12 @@ func (rp *ReverseProxy) errorHandler(w http.ResponseWriter, r *http.Request, err
 func (rp *ReverseProxy) ListenAndServe() error {
 	errChan := make(chan error, 2)
 
+	// The request-serving handler, optionally wrapped with telemetry middleware.
+	proxyHandler := http.Handler(rp)
+	if rp.config.Middleware != nil {
+		proxyHandler = rp.config.Middleware(proxyHandler)
+	}
+
 	// Start HTTP server
 	go func() {
 		httpAddr := fmt.Sprintf(":%d", rp.config.HTTPPort)
@@ -331,7 +340,7 @@ func (rp *ReverseProxy) ListenAndServe() error {
 				http.Redirect(w, r, target, http.StatusMovedPermanently)
 			})
 		} else {
-			handler = rp
+			handler = proxyHandler
 		}
 
 		log.Printf("HTTP server listening on %s", httpAddr)
@@ -351,7 +360,7 @@ func (rp *ReverseProxy) ListenAndServe() error {
 
 		server := &http.Server{
 			Addr:              httpsAddr,
-			Handler:           rp,
+			Handler:           proxyHandler,
 			TLSConfig:         rp.TLSConfig(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
