@@ -26,6 +26,12 @@ type Config struct {
 	// Filter configuration
 	Filter FilterConfig `yaml:"filter"`
 
+	// Observability configuration (metrics and health endpoints)
+	Observability ObservabilityConfig `yaml:"observability"`
+
+	// Storage configuration (traffic database and async writer)
+	Storage StorageConfig `yaml:"storage"`
+
 	// Upstream proxy configuration
 	Upstream string `yaml:"upstream,omitempty"`
 }
@@ -66,6 +72,35 @@ type CaptureConfig struct {
 	MaxBodySize int64 `yaml:"maxBodySize"`
 	// FilterHeaders is a list of headers to exclude
 	FilterHeaders []string `yaml:"filterHeaders,omitempty"`
+	// SkipBinary skips capturing binary content (images, videos, etc.)
+	SkipBinary bool `yaml:"skipBinary"`
+}
+
+// ObservabilityConfig holds metrics and health endpoint configuration.
+type ObservabilityConfig struct {
+	// Metrics enables Prometheus metrics (requires MetricsPort)
+	Metrics bool `yaml:"metrics"`
+	// MetricsPort is the port for metrics/health endpoints (0 = disabled)
+	MetricsPort int `yaml:"metricsPort"`
+}
+
+// StorageConfig holds traffic storage configuration.
+type StorageConfig struct {
+	// DatabaseURL is the database connection string (sqlite://path or postgres://...).
+	// When empty, traffic is written to the capture output file instead.
+	DatabaseURL string `yaml:"databaseURL,omitempty"`
+	// Async tunes the non-blocking traffic writer.
+	Async AsyncConfig `yaml:"async"`
+}
+
+// AsyncConfig tunes the asynchronous traffic store.
+type AsyncConfig struct {
+	// QueueSize is the async traffic queue size
+	QueueSize int `yaml:"queueSize"`
+	// BatchSize is the async batch size
+	BatchSize int `yaml:"batchSize"`
+	// Workers is the number of async workers
+	Workers int `yaml:"workers"`
 }
 
 // FilterConfig holds request/response filtering configuration.
@@ -167,8 +202,20 @@ func DefaultConfig() *Config {
 				"x-auth-token",
 				"proxy-authorization",
 			},
+			SkipBinary: true,
 		},
 		Filter: FilterConfig{},
+		Observability: ObservabilityConfig{
+			Metrics:     false,
+			MetricsPort: 0,
+		},
+		Storage: StorageConfig{
+			Async: AsyncConfig{
+				QueueSize: 10000,
+				BatchSize: 100,
+				Workers:   2,
+			},
+		},
 	}
 }
 
@@ -235,6 +282,25 @@ func ExampleConfig() string {
 	cfg.Filter.IncludeHosts = []string{"api.example.com", "*.example.org"}
 	cfg.Filter.ExcludePaths = []string{"*.js", "*.css", "*.png", "*.jpg"}
 	cfg.MITM.SkipHosts = []string{"*.pinned-app.com"}
+
+	// Observability and storage (team/production modes).
+	cfg.Observability.MetricsPort = 9090
+	cfg.Storage.DatabaseURL = "sqlite://traffic.db"
+
+	// Reverse proxy with frontend and backend mutual TLS.
+	cfg.Reverse.ACMEEmail = "admin@example.com"
+	cfg.Reverse.ClientCAPaths = []string{"/etc/omniproxy/client-ca.pem"}
+	cfg.Reverse.ClientAuth = "require-and-verify"
+	cfg.Reverse.Backends = []BackendConfig{
+		{
+			Host:   "app.example.com",
+			Target: "https://internal-svc:8443",
+			TLS: &BackendTLSConfig{
+				CertFile: "/etc/certs/client.pem",
+				CAFile:   "/etc/certs/internal-ca.pem",
+			},
+		},
+	}
 
 	data, _ := yaml.Marshal(cfg)
 	return string(data)
