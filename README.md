@@ -503,6 +503,7 @@ capture:
   includeHeaders: true
   includeBody: true
   maxBodySize: 1048576
+  skipBinary: true
   filterHeaders:
     - authorization
     - cookie
@@ -517,8 +518,23 @@ filter:
     - "*.css"
     - "*.png"
 
+observability:
+  metrics: false
+  metricsPort: 0        # 0 disables the metrics/health server
+
+storage:
+  databaseURL: ""       # sqlite://path or postgres://...; empty = write to capture output
+  async:
+    queueSize: 10000
+    batchSize: 100
+    workers: 2
+
 upstream: ""
 ```
+
+Generate a fully populated example with `omniproxy config init` (or print one with
+`omniproxy config show`). The `observability` and `storage` sections apply to `serve`; the
+`reverse` section applies to `reverse`; `server`, `mitm`, `capture`, and `filter` are shared.
 
 ## Output Formats
 
