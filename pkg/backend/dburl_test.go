@@ -101,7 +101,7 @@ func TestParseDatabaseURL(t *testing.T) {
 			wantPort:   "5432",
 			wantDB:     "omniproxy",
 		},
-		{
+		{ //nolint:gosec // G101: test fixture with fake credentials
 			name:       "postgres with user and password",
 			url:        "postgres://user:pass@localhost/omniproxy",
 			wantType:   DBTypePostgres,
@@ -217,7 +217,7 @@ func TestDBConfigString(t *testing.T) {
 			},
 			want: "postgres://localhost:5432/omniproxy",
 		},
-		{
+		{ //nolint:gosec // G101: test fixture with fake credentials
 			name: "postgres with user (password hidden)",
 			cfg: &DBConfig{
 				Type:     DBTypePostgres,

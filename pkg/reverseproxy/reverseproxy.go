@@ -13,6 +13,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -160,8 +161,38 @@ func New(cfg *Config) (*ReverseProxy, error) {
 			return nil, fmt.Errorf("invalid backend target %q: %w", backend.Target, err)
 		}
 
-		proxy := httputil.NewSingleHostReverseProxy(targetURL)
-		proxy.ErrorHandler = rp.errorHandler
+		// Built directly with Rewrite rather than via NewSingleHostReverseProxy, whose
+		// Director field is deprecated (Go 1.20+; removed as an option entirely by 1.26).
+		proxy := &httputil.ReverseProxy{
+			ErrorHandler: rp.errorHandler,
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(targetURL)
+				// SetURL rewrites the outbound Host header to the target's host; preserve
+				// the inbound Host instead, matching NewSingleHostReverseProxy's behavior
+				// and letting the backend see the original hostname the client requested.
+				pr.Out.Host = pr.In.Host
+
+				// Strip prefix if configured
+				if backend.StripPrefix != "" {
+					pr.Out.URL.Path = strings.TrimPrefix(pr.Out.URL.Path, backend.StripPrefix)
+					if pr.Out.URL.Path == "" {
+						pr.Out.URL.Path = "/"
+					}
+				}
+
+				// Add custom headers
+				for k, v := range backend.AddHeaders {
+					pr.Out.Header.Set(k, v)
+				}
+
+				// Preserve original host for the backend
+				pr.Out.Header.Set("X-Forwarded-Host", pr.In.Host)
+				pr.Out.Header.Set("X-Forwarded-Proto", "https")
+				if pr.In.TLS == nil {
+					pr.Out.Header.Set("X-Forwarded-Proto", "http")
+				}
+			},
+		}
 
 		// Present a client certificate to the backend when it requires mutual TLS.
 		if err := backend.TLS.validateForTarget(backend.Target); err != nil {
@@ -173,32 +204,6 @@ func New(cfg *Config) (*ReverseProxy, error) {
 				return nil, fmt.Errorf("backend %q: %w", backend.Host, err)
 			}
 			proxy.Transport = transport
-		}
-
-		// Customize director to add headers and strip prefix
-		originalDirector := proxy.Director
-		proxy.Director = func(req *http.Request) {
-			originalDirector(req)
-
-			// Strip prefix if configured
-			if backend.StripPrefix != "" {
-				req.URL.Path = strings.TrimPrefix(req.URL.Path, backend.StripPrefix)
-				if req.URL.Path == "" {
-					req.URL.Path = "/"
-				}
-			}
-
-			// Add custom headers
-			for k, v := range backend.AddHeaders {
-				req.Header.Set(k, v)
-			}
-
-			// Preserve original host for the backend
-			req.Header.Set("X-Forwarded-Host", req.Host)
-			req.Header.Set("X-Forwarded-Proto", "https")
-			if req.TLS == nil {
-				req.Header.Set("X-Forwarded-Proto", "http")
-			}
 		}
 
 		// Normalized at registration so lookups match regardless of configured casing.
@@ -306,9 +311,35 @@ func (rp *ReverseProxy) findProxy(host string) *httputil.ReverseProxy {
 // errorHandler handles proxy errors.
 func (rp *ReverseProxy) errorHandler(w http.ResponseWriter, r *http.Request, err error) {
 	if rp.config.Verbose {
-		log.Printf("Proxy error for %s: %v", r.Host, err)
+		// %q rather than %s: r.Host is taken verbatim from the client's Host header, so an
+		// unescaped newline or control character in it would let a client forge fake log
+		// lines (CWE-117). %q quotes the value and escapes such characters.
+		log.Printf("Proxy error for %s: %v", strconv.Quote(r.Host), err)
 	}
 	http.Error(w, "Bad Gateway", http.StatusBadGateway)
+}
+
+// redirectToHTTPS handles ACME HTTP-01 challenges and redirects everything else to HTTPS.
+// It is a method rather than an inline closure in ListenAndServe so it can be tested
+// directly.
+func (rp *ReverseProxy) redirectToHTTPS(w http.ResponseWriter, r *http.Request) {
+	// Handle ACME HTTP-01 challenge
+	if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
+		rp.certManager.HTTPHandler(nil).ServeHTTP(w, r)
+		return
+	}
+
+	// Only redirect hosts this proxy actually serves. r.Host comes verbatim from the
+	// client's Host header, so a client connecting directly (or a cache/proxy in front of
+	// this one) can set it to anything; redirecting unconditionally would let an attacker
+	// use this server to generate a Location header pointing anywhere (CWE-601).
+	if rp.findProxy(r.Host) == nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	target := url.URL{Scheme: "https", Host: r.Host, Path: r.URL.Path, RawQuery: r.URL.RawQuery}
+	http.Redirect(w, r, target.String(), http.StatusMovedPermanently)
 }
 
 // ListenAndServe starts the reverse proxy server.
@@ -327,18 +358,7 @@ func (rp *ReverseProxy) ListenAndServe() error {
 
 		var handler http.Handler
 		if rp.config.RedirectHTTP {
-			// Redirect HTTP to HTTPS
-			handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Handle ACME HTTP-01 challenge
-				if strings.HasPrefix(r.URL.Path, "/.well-known/acme-challenge/") {
-					rp.certManager.HTTPHandler(nil).ServeHTTP(w, r)
-					return
-				}
-
-				// Redirect to HTTPS
-				target := "https://" + r.Host + r.RequestURI
-				http.Redirect(w, r, target, http.StatusMovedPermanently)
-			})
+			handler = http.HandlerFunc(rp.redirectToHTTPS)
 		} else {
 			handler = proxyHandler
 		}

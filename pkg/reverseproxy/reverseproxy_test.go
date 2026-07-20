@@ -103,6 +103,137 @@ func TestServeHTTPBackendNotFound(t *testing.T) {
 	}
 }
 
+// TestServeHTTPRewrite drives a real request through the proxy's Rewrite function
+// (migrated from the deprecated Director) and confirms StripPrefix, AddHeaders, the
+// X-Forwarded-* headers, and Host-header preservation all still behave as before the
+// migration: the backend must see the original inbound Host, not the target's.
+func TestServeHTTPRewrite(t *testing.T) {
+	var gotHost, gotPath, gotCustom, gotForwardedHost, gotForwardedProto string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		gotPath = r.URL.Path
+		gotCustom = r.Header.Get("X-Custom")
+		gotForwardedHost = r.Header.Get("X-Forwarded-Host")
+		gotForwardedProto = r.Header.Get("X-Forwarded-Proto")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	cfg := &Config{
+		Backends: []Backend{
+			{
+				Host:        "api.example.com",
+				Target:      backend.URL,
+				StripPrefix: "/prefix",
+				AddHeaders:  map[string]string{"X-Custom": "added-by-proxy"},
+			},
+		},
+	}
+
+	rp, err := New(cfg)
+	if err != nil {
+		t.Fatalf("failed to create reverse proxy: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://api.example.com/prefix/foo", nil)
+	w := httptest.NewRecorder()
+	rp.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", w.Code, http.StatusOK)
+	}
+	if gotHost != "api.example.com" {
+		t.Errorf("backend saw Host %q, want the original inbound host preserved", gotHost)
+	}
+	if gotPath != "/foo" {
+		t.Errorf("backend saw path %q, want stripped prefix %q", gotPath, "/foo")
+	}
+	if gotCustom != "added-by-proxy" {
+		t.Errorf("backend saw X-Custom %q, want %q", gotCustom, "added-by-proxy")
+	}
+	if gotForwardedHost != "api.example.com" {
+		t.Errorf("X-Forwarded-Host = %q, want %q", gotForwardedHost, "api.example.com")
+	}
+	if gotForwardedProto != "http" {
+		t.Errorf("X-Forwarded-Proto = %q, want %q", gotForwardedProto, "http")
+	}
+}
+
+// TestServeHTTPRewriteEmptyPathAfterStrip confirms that stripping the whole path leaves
+// "/" rather than an empty path.
+func TestServeHTTPRewriteEmptyPathAfterStrip(t *testing.T) {
+	var gotPath string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	cfg := &Config{
+		Backends: []Backend{
+			{Host: "api.example.com", Target: backend.URL, StripPrefix: "/prefix"},
+		},
+	}
+
+	rp, err := New(cfg)
+	if err != nil {
+		t.Fatalf("failed to create reverse proxy: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "http://api.example.com/prefix", nil)
+	w := httptest.NewRecorder()
+	rp.ServeHTTP(w, req)
+
+	if gotPath != "/" {
+		t.Errorf("path after stripping = %q, want %q", gotPath, "/")
+	}
+}
+
+// TestRedirectToHTTPSValidatesHost confirms the HTTP->HTTPS redirect handler only
+// redirects hosts this proxy actually serves. r.Host comes verbatim from the client's
+// Host header, so redirecting it unconditionally would let an attacker use this server
+// to generate a Location header pointing anywhere (CWE-601, open redirect).
+func TestRedirectToHTTPSValidatesHost(t *testing.T) {
+	cfg := &Config{
+		Backends: []Backend{
+			{Host: "api.example.com", Target: "http://localhost:3000"},
+		},
+	}
+
+	rp, err := New(cfg)
+	if err != nil {
+		t.Fatalf("failed to create reverse proxy: %v", err)
+	}
+
+	t.Run("known host is redirected to https", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://api.example.com/foo?x=1", nil)
+		w := httptest.NewRecorder()
+
+		rp.redirectToHTTPS(w, req)
+
+		if w.Code != http.StatusMovedPermanently {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusMovedPermanently)
+		}
+		if loc := w.Header().Get("Location"); loc != "https://api.example.com/foo?x=1" {
+			t.Errorf("Location = %q, want %q", loc, "https://api.example.com/foo?x=1")
+		}
+	})
+
+	t.Run("unknown host is rejected rather than redirected", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "http://attacker.example/foo", nil)
+		w := httptest.NewRecorder()
+
+		rp.redirectToHTTPS(w, req)
+
+		if w.Code != http.StatusNotFound {
+			t.Errorf("status = %d, want %d", w.Code, http.StatusNotFound)
+		}
+		if loc := w.Header().Get("Location"); loc != "" {
+			t.Errorf("Location = %q, want no redirect for an unrecognized host", loc)
+		}
+	})
+}
+
 func TestHealthCheck(t *testing.T) {
 	// Create a test server
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
