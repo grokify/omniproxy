@@ -160,82 +160,112 @@
       "commit": "f4312e9",
       "highlights": [
         {
-          "description": "Universal HTTP/HTTPS proxy with MITM support for traffic capture, database storage, and cross-platform system proxy configuration"
+          "description": "Universal HTTP/HTTPS proxy with MITM support for traffic capture, database storage, and cross-platform system proxy configuration",
+          "commit": "d23a4cd"
         }
       ],
       "added": [
         {
-          "description": "HTTP forward proxy with HTTPS MITM (Man-in-the-Middle) interception"
+          "description": "HTTP forward proxy with HTTPS MITM (Man-in-the-Middle) interception",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Reverse proxy with automatic TLS via Let's Encrypt/ACME"
+          "description": "Reverse proxy with automatic TLS via Let's Encrypt/ACME",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Traffic capture in multiple formats: NDJSON, HAR, IR (APISpecRift)"
+          "description": "Traffic capture in multiple formats: NDJSON, HAR, IR (APISpecRift)",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Database storage backends: SQLite (team mode) and PostgreSQL (production mode)"
+          "description": "Database storage backends: SQLite (team mode) and PostgreSQL (production mode)",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Async traffic storage with configurable queue size, batch size, and workers"
+          "description": "Async traffic storage with configurable queue size, batch size, and workers",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Request filtering by host, path, and HTTP method with wildcard support"
+          "description": "Request filtering by host, path, and HTTP method with wildcard support",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Binary content detection using magic bytes and MIME type heuristics"
+          "description": "Binary content detection using magic bytes and MIME type heuristics",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Proxy chaining through upstream proxy servers"
+          "description": "Proxy chaining through upstream proxy servers",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Prometheus metrics and health check endpoints (/metrics, /healthz, /readyz)"
+          "description": "Prometheus metrics and health check endpoints (/metrics, /healthz, /readyz)",
+          "commit": "d23a4cd"
         },
         {
-          "description": "System proxy configuration for macOS, Windows, and Linux (GNOME/KDE)"
+          "description": "System proxy configuration for macOS, Windows, and Linux (GNOME/KDE)",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Pure Go CA certificate generation (no OpenSSL dependency)"
+          "description": "Pure Go CA certificate generation (no OpenSSL dependency)",
+          "commit": "d23a4cd"
         },
         {
-          "description": "CA certificate installation into system trust stores"
+          "description": "CA certificate installation into system trust stores",
+          "commit": "d23a4cd"
         },
         {
-          "description": "YAML configuration file support"
+          "description": "YAML configuration file support",
+          "commit": "d23a4cd"
         },
         {
-          "description": "CLI commands: serve, reverse, daemon, ca, system, config"
+          "description": "CLI commands: serve, reverse, daemon, ca, system, config",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Docker support with multi-stage Dockerfile and docker-compose"
+          "description": "Docker support with multi-stage Dockerfile and docker-compose",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Sensitive header filtering (Authorization, Cookie, etc.) by default"
+          "description": "Sensitive header filtering (Authorization, Cookie, etc.) by default",
+          "commit": "d23a4cd"
+        }
+      ],
+      "fixed": [
+        {
+          "description": "Resolved golangci-lint findings across the codebase: errcheck (capture functions now return errors, with slogutil logging in callers), gosec G114/G112 (missing ReadHeaderTimeout on HTTP servers), G402 (TLS MinVersion), G306 (0600 permissions on config files), G204/G201 (validated exec.Command/SQL role name usage), and staticcheck ST1005/QF1003",
+          "commit": "82ffa87"
+        },
+        {
+          "description": "Fixed Windows CI build failures: added platform-specific daemon process files (proc_unix.go, proc_windows.go), skipped a Unix-permissions-only test on Windows, and used process.Kill() instead of SIGTERM on Windows",
+          "commit": "f4312e9"
         }
       ],
       "documentation": [
         {
-          "description": "Comprehensive README with usage examples for all deployment modes"
+          "description": "Comprehensive README with usage examples for all deployment modes",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Database URL format documentation for SQLite and PostgreSQL"
+          "description": "Database URL format documentation for SQLite and PostgreSQL",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Prometheus metrics reference table"
+          "description": "Prometheus metrics reference table",
+          "commit": "d23a4cd"
         },
         {
-          "description": "Configuration file schema with examples"
+          "description": "Configuration file schema with examples",
+          "commit": "d23a4cd"
         }
       ],
       "build": [
         {
-          "description": "GitHub Actions CI/CD workflows for build, lint, and test"
+          "description": "GitHub Actions CI/CD workflows for build, lint, and test",
+          "commit": "d23a4cd"
         },
         {
-          "description": "GoReleaser configuration for multi-platform binary releases"
-        },
-        {
-          "description": "Dependabot configuration for Go modules and GitHub Actions"
+          "description": "Dependabot configuration for Go modules and GitHub Actions",
+          "commit": "d23a4cd"
         }
       ]
     }
