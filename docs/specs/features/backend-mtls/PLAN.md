@@ -41,7 +41,18 @@ Commit: `feat(cmd): add backend mTLS flags to the reverse command`.
 
 Commit: `test(reverseproxy): add backend mTLS tests`.
 
-### 5. Documentation
+### 5. Config-file loading — `cmd/omniproxy/configmerge.go`
+
+- Add `--config` to `reverse` and `serve`; merge `config.Config` into command options with
+  flags overriding the file.
+- Extract `registerReverseFlags`/`registerServeFlags` so the merge is testable against the
+  real flag set.
+- Backends come from the config file (with per-backend TLS) unless `--backend` is set.
+
+Commits: `feat(cmd): load config files in the reverse and serve commands`,
+`test(cmd): cover config-file precedence and per-backend TLS`.
+
+### 6. Documentation
 
 - README backend mTLS section (flags, examples, config, security note).
 - This spec set under `docs/specs/features/backend-mtls/`.

@@ -97,9 +97,10 @@ reverse:
         insecureSkipVerify: false
 ```
 
-> **Note:** `ReverseConfig` is not yet consumed by the `reverse` command, which reads flags
-> only. These fields are therefore inert until config-file wiring lands (a pre-existing gap
-> shared with all reverse-proxy config fields). Tracked in [ROADMAP](./ROADMAP.md).
+The `reverse` command reads this via `--config` (added alongside the same flag on `serve`).
+The config file is the base and explicitly-set flags override it; backends come from the
+config file unless `--backend` is given, since per-backend TLS can only be expressed there.
+The merge logic lives in `cmd/omniproxy/configmerge.go`.
 
 ## Security
 

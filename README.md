@@ -391,10 +391,13 @@ omniproxy reverse \
   --backend-insecure
 ```
 
-Per-backend configuration is available in the config file:
+Per-backend configuration is available in the config file, which is the only way to present a
+**different** certificate or CA to each backend — the CLI flags apply uniformly to all of them:
 
 ```yaml
 reverse:
+  httpPort: 80
+  httpsPort: 443
   backends:
     - host: app.example.com
       target: https://internal-svc:8443
@@ -403,6 +406,16 @@ reverse:
         keyFile: /etc/certs/client-key.pem   # optional; defaults to certFile
         caFile: /etc/certs/internal-ca.pem
         insecureSkipVerify: false
+    - host: other.example.com
+      target: https://other-svc:8443
+      tls:
+        certFile: /etc/certs/other-client.pem   # a distinct certificate per backend
+```
+
+Run with `--config`:
+
+```bash
+sudo omniproxy reverse --config /etc/omniproxy/config.yaml
 ```
 
 Backend TLS options only apply to `https://` targets; setting them on a plain `http://`
@@ -448,7 +461,13 @@ When running with `--metrics-port`, OmniProxy exposes:
 
 ## Configuration File
 
-OmniProxy supports YAML configuration files:
+OmniProxy supports YAML configuration files. Pass one to `serve` or `reverse` with
+`--config`; generate a starting point with `omniproxy config init`.
+
+**Precedence:** the config file is the base, and an explicitly-set command-line flag overrides
+it. A flag left at its default falls back to the config value. Without `--config`, behavior is
+flag-only and unchanged. For the reverse proxy, backends come from the config file unless
+`--backend` is given, since only the config file can express per-backend TLS.
 
 ```yaml
 server:
@@ -460,6 +479,23 @@ mitm:
   enabled: true
   skipHosts:
     - "*.pinned-app.com"
+
+reverse:
+  httpPort: 80
+  httpsPort: 443
+  redirectHTTP: true
+  acmeEmail: admin@example.com
+  # Frontend client authentication (verify caller certificates):
+  clientCAPaths:
+    - /etc/omniproxy/client-ca.pem
+  clientAuth: require-and-verify
+  backends:
+    - host: app.example.com
+      target: https://internal-svc:8443
+      # Backend mTLS (present a certificate to the upstream):
+      tls:
+        certFile: /etc/certs/client.pem
+        caFile: /etc/certs/internal-ca.pem
 
 capture:
   output: traffic.ndjson
