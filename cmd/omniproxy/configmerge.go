@@ -63,6 +63,26 @@ func applyReverseConfig(cmd *cobra.Command, opts *reverseOptions, cfg *config.Co
 		&opts.includeHosts, &opts.excludeHosts,
 		&opts.includePaths, &opts.excludePaths,
 		&opts.includeMethods, &opts.excludeMethods)
+
+	// Observability signals shared with the serve command's schema.
+	if !changed(cmd, "metrics") {
+		opts.metrics = cfg.Observability.Metrics
+	}
+	if !changed(cmd, "metrics-port") {
+		opts.metricsPort = cfg.Observability.MetricsPort
+	}
+	if !changed(cmd, "traces") {
+		opts.traces = cfg.Observability.Traces
+	}
+	if !changed(cmd, "logs") {
+		opts.logs = cfg.Observability.Logs
+	}
+	if !changed(cmd, "otlp-endpoint") {
+		opts.otlpEndpoint = cfg.Observability.OTLP.Endpoint
+	}
+	if !changed(cmd, "otlp-insecure") {
+		opts.otlpInsecure = cfg.Observability.OTLP.Insecure
+	}
 }
 
 // reverseBackendsFromConfig converts config backends into reverseproxy backends, carrying
@@ -133,6 +153,18 @@ func applyServeConfig(cmd *cobra.Command, opts *serveOptions, cfg *config.Config
 	}
 	if !changed(cmd, "metrics-port") {
 		opts.metricsPort = cfg.Observability.MetricsPort
+	}
+	if !changed(cmd, "traces") {
+		opts.traces = cfg.Observability.Traces
+	}
+	if !changed(cmd, "logs") {
+		opts.logs = cfg.Observability.Logs
+	}
+	if !changed(cmd, "otlp-endpoint") {
+		opts.otlpEndpoint = cfg.Observability.OTLP.Endpoint
+	}
+	if !changed(cmd, "otlp-insecure") {
+		opts.otlpInsecure = cfg.Observability.OTLP.Insecure
 	}
 	if !changed(cmd, "db") {
 		opts.db = cfg.Storage.DatabaseURL

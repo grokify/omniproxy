@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -38,6 +39,14 @@ type reverseOptions struct {
 	excludePaths   []string
 	includeMethods []string
 	excludeMethods []string
+
+	// Observability options
+	metrics      bool
+	metricsPort  int
+	traces       bool
+	logs         bool
+	otlpEndpoint string
+	otlpInsecure bool
 
 	configPath string
 }
@@ -108,6 +117,14 @@ func registerReverseFlags(cmd *cobra.Command, opts *reverseOptions) {
 	// Config file
 	cmd.Flags().StringVar(&opts.configPath, "config", "", "Path to a YAML config file; explicitly set flags override its values")
 
+	// Observability options
+	cmd.Flags().BoolVar(&opts.metrics, "metrics", false, "Enable Prometheus metrics (requires --metrics-port)")
+	cmd.Flags().IntVar(&opts.metricsPort, "metrics-port", 0, "Port for metrics/health endpoints (0 = disabled)")
+	cmd.Flags().BoolVar(&opts.traces, "traces", false, "Enable distributed tracing (exported when --otlp-endpoint is set)")
+	cmd.Flags().BoolVar(&opts.logs, "logs", false, "Export structured logs via OpenTelemetry (requires --otlp-endpoint)")
+	cmd.Flags().StringVar(&opts.otlpEndpoint, "otlp-endpoint", "", "OTLP gRPC collector address (host:port) for pushing telemetry")
+	cmd.Flags().BoolVar(&opts.otlpInsecure, "otlp-insecure", false, "Send OTLP over plaintext gRPC (for local collectors)")
+
 	// Backend mutual TLS options (presenting a certificate to an HTTPS backend)
 	cmd.Flags().StringVar(&opts.backendCert, "backend-cert", "", "PEM client certificate to present to HTTPS backends that require mTLS")
 	cmd.Flags().StringVar(&opts.backendKey, "backend-key", "", "PEM private key for --backend-cert (defaults to the certificate file if it contains the key)")
@@ -133,6 +150,8 @@ func registerReverseFlags(cmd *cobra.Command, opts *reverseOptions) {
 }
 
 func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
+	ctx := context.Background()
+
 	// A config file, when given, is the base; explicitly-set flags override it.
 	var cfg *config.Config
 	if opts.configPath != "" {
@@ -215,6 +234,25 @@ func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
 		}
 	}
 
+	// Setup observability (metrics, traces, logs) via observops.
+	tset := telemetrySettings{
+		metrics:      opts.metrics,
+		metricsPort:  opts.metricsPort,
+		traces:       opts.traces,
+		logs:         opts.logs,
+		otlpEndpoint: opts.otlpEndpoint,
+		otlpInsecure: opts.otlpInsecure,
+	}
+	if cfg != nil {
+		telemetryFromConfig(&tset, cfg.Observability)
+	}
+
+	obs, obsShutdown, err := setupTelemetry(ctx, tset)
+	if err != nil {
+		return err
+	}
+	defer obsShutdown(ctx)
+
 	// Setup reverse proxy
 	rpCfg := &reverseproxy.Config{
 		HTTPPort:      opts.httpPort,
@@ -230,10 +268,18 @@ func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
 		ClientAuth:    reverseproxy.ClientAuthMode(opts.clientAuth),
 	}
 
+	// Instrument the request path (spans + HTTP server metrics) when telemetry is enabled.
+	if obs != nil && obs.tel != nil {
+		rpCfg.Middleware = obs.tel.Middleware("reverse-proxy")
+	}
+
 	rp, err := reverseproxy.New(rpCfg)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)
 	}
+
+	// Serve metrics and health endpoints if a port is configured.
+	startTelemetryServer(obs, opts.metricsPort)
 
 	// Print startup info
 	fmt.Printf("OmniProxy Reverse Proxy\n")

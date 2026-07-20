@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/grokify/omniproxy/pkg/backend"
 	"github.com/grokify/omniproxy/pkg/ca"
@@ -45,6 +43,10 @@ type serveOptions struct {
 	// Observability options
 	metricsPort   int
 	enableMetrics bool
+	traces        bool
+	logs          bool
+	otlpEndpoint  string
+	otlpInsecure  bool
 
 	// Database options (for team/production mode)
 	db string
@@ -143,6 +145,10 @@ func registerServeFlags(cmd *cobra.Command, opts *serveOptions) {
 	// Observability options
 	cmd.Flags().IntVar(&opts.metricsPort, "metrics-port", 0, "Port for metrics/health endpoints (0 = disabled)")
 	cmd.Flags().BoolVar(&opts.enableMetrics, "metrics", false, "Enable Prometheus metrics (requires --metrics-port)")
+	cmd.Flags().BoolVar(&opts.traces, "traces", false, "Enable distributed tracing (exported when --otlp-endpoint is set)")
+	cmd.Flags().BoolVar(&opts.logs, "logs", false, "Export structured logs via OpenTelemetry (requires --otlp-endpoint)")
+	cmd.Flags().StringVar(&opts.otlpEndpoint, "otlp-endpoint", "", "OTLP gRPC collector address (host:port) for pushing telemetry")
+	cmd.Flags().BoolVar(&opts.otlpInsecure, "otlp-insecure", false, "Send OTLP over plaintext gRPC (for local collectors)")
 
 	// Database options
 	cmd.Flags().StringVar(&opts.db, "db", "", "Database URL (sqlite://path or postgres://...)")
@@ -171,27 +177,24 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Setup observability
-	var obs *observability.Provider
-	var health *observability.HealthChecker
-	var err error
-
-	if opts.metricsPort > 0 || opts.enableMetrics {
-		obs, err = observability.NewProvider(&observability.Config{
-			ServiceName:      "omniproxy",
-			EnablePrometheus: true,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to setup observability: %w", err)
-		}
-		defer func() {
-			if err := obs.Shutdown(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "observability shutdown error: %v\n", err)
-			}
-		}()
-
-		health = observability.NewHealthChecker()
+	// Setup observability (metrics, traces, logs) via observops.
+	tset := telemetrySettings{
+		metrics:      opts.enableMetrics,
+		metricsPort:  opts.metricsPort,
+		traces:       opts.traces,
+		logs:         opts.logs,
+		otlpEndpoint: opts.otlpEndpoint,
+		otlpInsecure: opts.otlpInsecure,
 	}
+	if cfg != nil {
+		telemetryFromConfig(&tset, cfg.Observability)
+	}
+
+	obs, obsShutdown, err := setupTelemetry(ctx, tset)
+	if err != nil {
+		return err
+	}
+	defer obsShutdown(ctx)
 
 	// Setup CA if MITM is enabled
 	var proxyCA *ca.CA
@@ -290,7 +293,7 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	var backendMetrics backend.Metrics
 
 	if obs != nil {
-		backendMetrics = observability.NewBackendMetrics(obs.Metrics)
+		backendMetrics = observability.NewBackendMetrics(obs.metrics)
 	}
 
 	if opts.db != "" {
@@ -323,7 +326,7 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 		// Register queue depth callback
 		if obs != nil {
 			if asyncStore, ok := trafficStore.(*backend.AsyncTrafficStoreWrapper); ok {
-				if err := obs.Metrics.RegisterQueueDepthCallback(obs.MeterProvider, func() int64 {
+				if err := obs.metrics.RegisterQueueDepthCallback(obs.tel.MeterProvider, func() int64 {
 					return int64(asyncStore.QueueDepth())
 				}); err != nil {
 					fmt.Fprintf(os.Stderr, "failed to register queue depth callback: %v\n", err)
@@ -360,7 +363,7 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 		// Register queue depth callback
 		if obs != nil {
 			if asyncStore, ok := trafficStore.(*backend.AsyncTrafficStoreWrapper); ok {
-				if err := obs.Metrics.RegisterQueueDepthCallback(obs.MeterProvider, func() int64 {
+				if err := obs.metrics.RegisterQueueDepthCallback(obs.tel.MeterProvider, func() int64 {
 					return int64(asyncStore.QueueDepth())
 				}); err != nil {
 					fmt.Fprintf(os.Stderr, "failed to register queue depth callback: %v\n", err)
@@ -434,36 +437,7 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	}
 
 	// Start metrics/health server if configured
-	if opts.metricsPort > 0 {
-		metricsAddr := fmt.Sprintf(":%d", opts.metricsPort)
-		mux := http.NewServeMux()
-
-		if health != nil {
-			mux.Handle("/healthz", health.LivenessHandler())
-			mux.Handle("/readyz", health.ReadinessHandler())
-		}
-
-		if obs != nil {
-			mux.Handle("/metrics", obs.PrometheusHandler())
-		}
-
-		go func() {
-			fmt.Printf("Metrics/health server on %s\n", metricsAddr)
-			server := &http.Server{
-				Addr:              metricsAddr,
-				Handler:           mux,
-				ReadHeaderTimeout: 10 * time.Second,
-			}
-			if err := server.ListenAndServe(); err != nil {
-				fmt.Fprintf(os.Stderr, "Metrics server error: %v\n", err)
-			}
-		}()
-
-		// Mark as ready
-		if health != nil {
-			health.SetReady(true)
-		}
-	}
+	startTelemetryServer(obs, opts.metricsPort)
 
 	fmt.Println()
 
@@ -475,8 +449,8 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 		<-sigChan
 		fmt.Println("\nShutting down...")
 
-		if health != nil {
-			health.SetReady(false)
+		if obs != nil && obs.health != nil {
+			obs.health.SetReady(false)
 		}
 
 		if harWriter != nil {
