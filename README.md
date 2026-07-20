@@ -26,20 +26,20 @@ Universal HTTP/HTTPS proxy with MITM support for traffic capture and analysis.
 
 ## Features
 
-- **Forward Proxy** - HTTP proxy for routing traffic
-- **MITM Proxy** - HTTPS interception with automatic certificate generation
-- **Reverse Proxy** - Server-side proxy with Let's Encrypt/ACME support
-- **Mutual TLS (mTLS)** - Client certificate authentication, plus presenting client certificates to mTLS backends
-- **Traffic Capture** - Export to NDJSON, HAR, or IR formats
-- **Database Storage** - SQLite (team mode) or PostgreSQL (production mode)
-- **Request Filtering** - Include/exclude by host, path, or method
-- **Binary Detection** - Automatically skip binary content (images, videos, etc.)
-- **Proxy Chaining** - Forward through upstream proxy
-- **Observability** - Prometheus metrics and health endpoints
-- **System Proxy Configuration** - Automatic setup for macOS, Windows, and Linux
-- **Config File Support** - YAML configuration files
-- **Pure Go CA** - No OpenSSL dependency, uses Go's crypto libraries
-- **Docker Support** - Multi-stage Dockerfile with health checks
+- 🔀 **Forward Proxy** - HTTP proxy for routing traffic
+- 🕵️ **MITM Proxy** - HTTPS interception with automatic certificate generation
+- 🔁 **Reverse Proxy** - Server-side proxy with Let's Encrypt/ACME support
+- 🔒 **Mutual TLS (mTLS)** - Client certificate authentication, plus presenting client certificates to mTLS backends
+- 📥 **Traffic Capture** - Export to NDJSON, HAR, or IR formats
+- 🗄️ **Database Storage** - SQLite (team mode) or PostgreSQL (production mode)
+- 🔎 **Request Filtering** - Include/exclude by host, path, or method
+- 🖼️ **Binary Detection** - Automatically skip binary content (images, videos, etc.)
+- 🔗 **Proxy Chaining** - Forward through upstream proxy
+- 📊 **Observability** - Prometheus metrics, distributed tracing, and structured logs via OpenTelemetry
+- 🖥️ **System Proxy Configuration** - Automatic setup for macOS, Windows, and Linux
+- 📝 **Config File Support** - YAML configuration files
+- 🔑 **Pure Go CA** - No OpenSSL dependency, uses Go's crypto libraries
+- 🐳 **Docker Support** - Multi-stage Dockerfile with health checks
 
 ## Deployment Modes
 
