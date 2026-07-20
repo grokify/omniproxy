@@ -1,42 +1,242 @@
 {
-  "ir_version": "1.0",
+  "irVersion": "1.0",
   "project": "omniproxy",
   "repository": "https://github.com/grokify/omniproxy",
+  "versioning": "semver",
+  "commitConvention": "conventional",
+  "maintainers": [
+    "grokify",
+    "johncwang@gmail.com"
+  ],
   "releases": [
     {
-      "version": "0.1.0",
-      "date": "2026-01-04",
+      "version": "v0.2.0",
+      "date": "2026-07-20",
       "highlights": [
-        { "description": "Universal HTTP/HTTPS proxy with MITM support for traffic capture, database storage, and cross-platform system proxy configuration" }
+        {
+          "description": "Mutual TLS (mTLS) for the reverse proxy: verify client certificates from callers, and present client certificates to backends that themselves require mTLS"
+        },
+        {
+          "description": "Config-file support (--config) for reverse and serve, including per-backend settings only expressible in the config file"
+        },
+        {
+          "description": "OpenTelemetry observability (metrics, traces, structured logs) across serve, reverse, and daemon via observops.Setup, with Prometheus pull and OTLP push"
+        }
+      ],
+      "breaking": [
+        {
+          "description": "Enabling client certificate authentication (--client-ca) now requires --redirect-http. Previously this combination started successfully but served every \"protected\" backend unauthenticated on the plain HTTP port.",
+          "commit": "31d517e"
+        }
+      ],
+      "upgradeGuide": [
+        {
+          "description": "If you run reverse with both --client-ca and --redirect-http=false, remove one of them. Client certificate verification only happens on the TLS listener, so keeping HTTP→HTTPS redirect enabled is required for the mTLS guarantee to hold.",
+          "commit": "31d517e"
+        }
       ],
       "added": [
-        { "description": "HTTP forward proxy with HTTPS MITM (Man-in-the-Middle) interception" },
-        { "description": "Reverse proxy with automatic TLS via Let's Encrypt/ACME" },
-        { "description": "Traffic capture in multiple formats: NDJSON, HAR, IR (APISpecRift)" },
-        { "description": "Database storage backends: SQLite (team mode) and PostgreSQL (production mode)" },
-        { "description": "Async traffic storage with configurable queue size, batch size, and workers" },
-        { "description": "Request filtering by host, path, and HTTP method with wildcard support" },
-        { "description": "Binary content detection using magic bytes and MIME type heuristics" },
-        { "description": "Proxy chaining through upstream proxy servers" },
-        { "description": "Prometheus metrics and health check endpoints (/metrics, /healthz, /readyz)" },
-        { "description": "System proxy configuration for macOS, Windows, and Linux (GNOME/KDE)" },
-        { "description": "Pure Go CA certificate generation (no OpenSSL dependency)" },
-        { "description": "CA certificate installation into system trust stores" },
-        { "description": "YAML configuration file support" },
-        { "description": "CLI commands: serve, reverse, daemon, ca, system, config" },
-        { "description": "Docker support with multi-stage Dockerfile and docker-compose" },
-        { "description": "Sensitive header filtering (Authorization, Cookie, etc.) by default" }
+        {
+          "description": "Frontend mTLS: --client-ca and --client-auth flags (none/request/require-any/verify-if-given/require-and-verify) to verify client certificates presented to the reverse proxy",
+          "commit": "137edca"
+        },
+        {
+          "description": "ClientCAPaths/ClientAuth fields on reverseproxy.Config and the YAML config schema",
+          "commit": "b54872e"
+        },
+        {
+          "description": "Backend mTLS: --backend-cert/--backend-key/--backend-ca/--backend-insecure flags to present a client certificate to backends that require mutual TLS",
+          "commit": "5a3cc76"
+        },
+        {
+          "description": "Per-backend TLS settings (cert/key/CA/insecureSkipVerify) in the config file, letting different backends use different client certificates - not expressible via flags alone",
+          "commit": "21c0a3d"
+        },
+        {
+          "description": "--config flag on reverse and serve to load settings from a YAML file, with explicitly-set flags overriding the file",
+          "commit": "1ba8df7"
+        },
+        {
+          "description": "Comprehensive config schema: capture.skipBinary, observability (metrics, metricsPort, traces, logs, OTLP endpoint), and storage (databaseURL, async queue/batch/workers) settings that previously had no config-file equivalent",
+          "commit": "1d4f280"
+        },
+        {
+          "description": "Metrics, traces, and structured logs for serve, reverse, and daemon via observops.Setup: Prometheus pull endpoint and OTLP push (gRPC), replacing reverse's prior lack of any telemetry",
+          "commit": "035344c"
+        },
+        {
+          "description": "Middleware hook on reverseproxy.Config for instrumenting the request path without the reverse proxy depending on any observability package",
+          "commit": "9c83774"
+        },
+        {
+          "description": "--traces/--logs/--otlp-endpoint/--otlp-insecure flags on serve, reverse, and daemon",
+          "commit": "b4740c7"
+        }
+      ],
+      "fixed": [
+        {
+          "description": "Prevent a client from suppressing its own verified mTLS identity by sending a Connection header naming the identity headers - httputil strips headers listed there after the reverse proxy attaches them",
+          "commit": "52fe5e0"
+        },
+        {
+          "description": "Make backend host matching deterministic when wildcard patterns overlap (e.g. *.example.com and *.api.example.com); the most specific pattern now always wins instead of depending on map iteration order",
+          "commit": "235b7e2"
+        },
+        {
+          "description": "Migrate from httputil.ReverseProxy's deprecated Director field to Rewrite, and fix a log-injection (unescaped request Host in log output) and an open-redirect (unvalidated Host used to build a redirect target) finding in the same code path",
+          "commit": "1314295"
+        }
+      ],
+      "tests": [
+        {
+          "description": "End-to-end frontend and backend mTLS test coverage, including client-cert-required backends and identity-header suppression attempts",
+          "commit": "b942acd"
+        },
+        {
+          "description": "Config-file precedence tests (explicit flags override the file; the file fills in the rest)",
+          "commit": "b4d8e9b"
+        }
       ],
       "documentation": [
-        { "description": "Comprehensive README with usage examples for all deployment modes" },
-        { "description": "Database URL format documentation for SQLite and PostgreSQL" },
-        { "description": "Prometheus metrics reference table" },
-        { "description": "Configuration file schema with examples" }
+        {
+          "description": "Frontend and backend mTLS usage and security boundaries (what --client-ca does and does not protect against)",
+          "commit": "06f6253"
+        },
+        {
+          "description": "Config-file precedence and the comprehensive config schema",
+          "commit": "1c9f25e"
+        },
+        {
+          "description": "README feature list icons",
+          "commit": "b159454"
+        }
+      ],
+      "dependencies": [
+        {
+          "description": "github.com/plexusone/omniobserve v0.12.0 (new): OpenTelemetry setup/bootstrap used for serve/reverse/daemon observability",
+          "commit": "5816f8b"
+        },
+        {
+          "description": "github.com/grokify/mogo to v0.74.6",
+          "commit": "0f2aa8d"
+        },
+        {
+          "description": "golang.org/x/crypto to v0.54.0",
+          "commit": "0400297"
+        },
+        {
+          "description": "github.com/elazarl/goproxy to v1.8.4",
+          "commit": "3734d09"
+        },
+        {
+          "description": "github.com/mattn/go-sqlite3 to v1.14.48",
+          "commit": "72257b5"
+        },
+        {
+          "description": "github.com/lib/pq to v1.11.2",
+          "commit": "db1ead5"
+        },
+        {
+          "description": "OpenTelemetry packages (otel/sdk/metric, otel/metric, otel/exporters/prometheus) to v1.44.0/v0.66.0",
+          "commit": "dbc2405"
+        }
       ],
       "build": [
-        { "description": "GitHub Actions CI/CD workflows for build, lint, and test" },
-        { "description": "GoReleaser configuration for multi-platform binary releases" },
-        { "description": "Dependabot configuration for Go modules and GitHub Actions" }
+        {
+          "description": "Consolidated CI workflows onto shared workflow files",
+          "commit": "234c2cd"
+        }
+      ],
+      "internal": [
+        {
+          "description": "Fixed deprecated goproxy.HTTPMitmConnect usage after the goproxy dependency bump",
+          "commit": "391c72f"
+        }
+      ]
+    },
+    {
+      "version": "v0.1.0",
+      "date": "2026-01-04",
+      "commit": "f4312e9",
+      "highlights": [
+        {
+          "description": "Universal HTTP/HTTPS proxy with MITM support for traffic capture, database storage, and cross-platform system proxy configuration"
+        }
+      ],
+      "added": [
+        {
+          "description": "HTTP forward proxy with HTTPS MITM (Man-in-the-Middle) interception"
+        },
+        {
+          "description": "Reverse proxy with automatic TLS via Let's Encrypt/ACME"
+        },
+        {
+          "description": "Traffic capture in multiple formats: NDJSON, HAR, IR (APISpecRift)"
+        },
+        {
+          "description": "Database storage backends: SQLite (team mode) and PostgreSQL (production mode)"
+        },
+        {
+          "description": "Async traffic storage with configurable queue size, batch size, and workers"
+        },
+        {
+          "description": "Request filtering by host, path, and HTTP method with wildcard support"
+        },
+        {
+          "description": "Binary content detection using magic bytes and MIME type heuristics"
+        },
+        {
+          "description": "Proxy chaining through upstream proxy servers"
+        },
+        {
+          "description": "Prometheus metrics and health check endpoints (/metrics, /healthz, /readyz)"
+        },
+        {
+          "description": "System proxy configuration for macOS, Windows, and Linux (GNOME/KDE)"
+        },
+        {
+          "description": "Pure Go CA certificate generation (no OpenSSL dependency)"
+        },
+        {
+          "description": "CA certificate installation into system trust stores"
+        },
+        {
+          "description": "YAML configuration file support"
+        },
+        {
+          "description": "CLI commands: serve, reverse, daemon, ca, system, config"
+        },
+        {
+          "description": "Docker support with multi-stage Dockerfile and docker-compose"
+        },
+        {
+          "description": "Sensitive header filtering (Authorization, Cookie, etc.) by default"
+        }
+      ],
+      "documentation": [
+        {
+          "description": "Comprehensive README with usage examples for all deployment modes"
+        },
+        {
+          "description": "Database URL format documentation for SQLite and PostgreSQL"
+        },
+        {
+          "description": "Prometheus metrics reference table"
+        },
+        {
+          "description": "Configuration file schema with examples"
+        }
+      ],
+      "build": [
+        {
+          "description": "GitHub Actions CI/CD workflows for build, lint, and test"
+        },
+        {
+          "description": "GoReleaser configuration for multi-platform binary releases"
+        },
+        {
+          "description": "Dependabot configuration for Go modules and GitHub Actions"
+        }
       ]
     }
   ]
