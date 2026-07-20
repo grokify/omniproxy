@@ -29,6 +29,7 @@ Universal HTTP/HTTPS proxy with MITM support for traffic capture and analysis.
 - **Forward Proxy** - HTTP proxy for routing traffic
 - **MITM Proxy** - HTTPS interception with automatic certificate generation
 - **Reverse Proxy** - Server-side proxy with Let's Encrypt/ACME support
+- **Mutual TLS (mTLS)** - Client certificate authentication, plus presenting client certificates to mTLS backends
 - **Traffic Capture** - Export to NDJSON, HAR, or IR formats
 - **Database Storage** - SQLite (team mode) or PostgreSQL (production mode)
 - **Request Filtering** - Include/exclude by host, path, or method
@@ -260,6 +261,18 @@ Server Flags:
       --redirect-http      Redirect HTTP to HTTPS (default true)
   -v, --verbose            Enable verbose logging
 
+Client Certificate (mTLS) Flags:
+      --client-ca strings  PEM file of CAs used to verify client certificates; repeatable
+      --client-auth string Client certificate mode: none, request, require-any,
+                           verify-if-given, require-and-verify
+                           (default: require-and-verify when --client-ca is set)
+
+Backend mTLS Flags:
+      --backend-cert string PEM client certificate to present to HTTPS backends requiring mTLS
+      --backend-key string  PEM private key for --backend-cert (defaults to the cert file)
+      --backend-ca string   PEM CA bundle to verify backend server certificates
+      --backend-insecure    Skip backend certificate verification (UNSAFE; dev only)
+
 Output Flags:
   -o, --output string      Output file for captured traffic
   -f, --format string      Output format: ndjson, json, har, ir (default "ndjson")
@@ -294,9 +307,121 @@ omniproxy reverse \
 sudo omniproxy reverse \
   --backend "api.example.com=http://localhost:3000" \
   --output traffic.ndjson
+
+# Mutual TLS: require every client to present a certificate signed by your CA
+sudo omniproxy reverse \
+  --backend "api.example.com=http://localhost:3000" \
+  --acme-email admin@example.com \
+  --client-ca /etc/omniproxy/client-ca.pem
 ```
 
 **Note:** Running on ports 80 and 443 typically requires root/sudo.
+
+#### Mutual TLS (mTLS)
+
+Passing `--client-ca` turns on client certificate authentication, defaulting to
+`require-and-verify` — the standard mTLS posture, where a connection is refused unless the
+client presents a certificate signed by one of the given CAs. Pass `--client-auth` to choose
+a different mode:
+
+| Mode | Behavior |
+|------|----------|
+| `none` | No client certificate is requested (default when no `--client-ca` is given) |
+| `request` | Requests a certificate but neither requires nor verifies it |
+| `require-any` | Requires a certificate but verifies it against nothing |
+| `verify-if-given` | Verifies a certificate against the CAs, but **admits clients offering none** |
+| `require-and-verify` | Requires a certificate and verifies it against the CAs |
+
+Once a client certificate has been verified, its identity is forwarded to the backend:
+
+| Header | Value |
+|--------|-------|
+| `X-Client-Cert-CN` | Subject common name |
+| `X-Client-Cert-Subject` | Full subject distinguished name |
+| `X-Client-Cert-Issuer` | Issuing CA distinguished name |
+| `X-Client-Cert-Serial` | Certificate serial number |
+
+These headers are always stripped from inbound requests before being set, so a client cannot
+impersonate an identity by sending them directly. They are populated only from a certificate
+that TLS actually verified against the CA pool — under `request` and `require-any`, which
+verify nothing, no identity is forwarded.
+
+##### Security notes
+
+- **`--redirect-http` must stay enabled.** With `--redirect-http=false` the plain HTTP port
+  serves the proxy directly, and requests arriving there complete no TLS handshake — they
+  would reach backends with no certificate checked. Enabling client authentication alongside
+  `--redirect-http=false` is refused at startup rather than silently exposing that path.
+- **Verification is authentication, not authorization.** Any certificate signed by one of the
+  configured CAs is accepted for every backend. Use a CA dedicated to this proxy; do not point
+  `--client-ca` at a public or organization-wide CA, which would admit any certificate it ever
+  issued. Per-identity access rules are not yet supported.
+- **No revocation checking.** Revoked-but-unexpired certificates are still accepted, as neither
+  CRL nor OCSP is consulted. Keep client certificate lifetimes short.
+
+Test a configured endpoint with cURL:
+
+```bash
+curl --cert client.pem --key client-key.pem https://api.example.com/
+```
+
+**Note:** the server certificate still comes from ACME/Let's Encrypt, so mTLS currently
+requires a publicly resolvable domain. Static server certificates are not yet supported.
+
+#### Backend mTLS (presenting a certificate to the upstream)
+
+The flags above authenticate incoming clients. The `--backend-*` flags do the reverse: they
+present a client certificate **to** an HTTPS backend that itself enforces mutual TLS, so the
+proxy can front services deployed in a service mesh or zero-trust network while exposing plain
+HTTP/HTTPS to callers.
+
+```bash
+# Front an mTLS-protected backend, verifying its server certificate against a private CA
+sudo omniproxy reverse \
+  --backend "app.example.com=https://internal-svc:8443" \
+  --acme-email admin@example.com \
+  --backend-cert /etc/certs/client.pem \
+  --backend-ca /etc/certs/internal-ca.pem
+
+# Local development against a self-signed backend
+omniproxy reverse \
+  --http-port 8080 --https-port 8443 \
+  --backend "localhost:8443=https://localhost:9443" \
+  --backend-cert /etc/certs/client.pem \
+  --backend-insecure
+```
+
+Per-backend configuration is available in the config file, which is the only way to present a
+**different** certificate or CA to each backend — the CLI flags apply uniformly to all of them:
+
+```yaml
+reverse:
+  httpPort: 80
+  httpsPort: 443
+  backends:
+    - host: app.example.com
+      target: https://internal-svc:8443
+      tls:
+        certFile: /etc/certs/client.pem
+        keyFile: /etc/certs/client-key.pem   # optional; defaults to certFile
+        caFile: /etc/certs/internal-ca.pem
+        insecureSkipVerify: false
+    - host: other.example.com
+      target: https://other-svc:8443
+      tls:
+        certFile: /etc/certs/other-client.pem   # a distinct certificate per backend
+```
+
+Run with `--config`:
+
+```bash
+sudo omniproxy reverse --config /etc/omniproxy/config.yaml
+```
+
+Backend TLS options only apply to `https://` targets; setting them on a plain `http://`
+target is rejected at startup rather than silently ignored. `--backend-insecure` disables
+verification of the backend's server certificate and is intended only for self-signed
+development backends — never use it in production.
 
 ### Config Commands
 
@@ -336,7 +461,13 @@ When running with `--metrics-port`, OmniProxy exposes:
 
 ## Configuration File
 
-OmniProxy supports YAML configuration files:
+OmniProxy supports YAML configuration files. Pass one to `serve` or `reverse` with
+`--config`; generate a starting point with `omniproxy config init`.
+
+**Precedence:** the config file is the base, and an explicitly-set command-line flag overrides
+it. A flag left at its default falls back to the config value. Without `--config`, behavior is
+flag-only and unchanged. For the reverse proxy, backends come from the config file unless
+`--backend` is given, since only the config file can express per-backend TLS.
 
 ```yaml
 server:
@@ -349,12 +480,30 @@ mitm:
   skipHosts:
     - "*.pinned-app.com"
 
+reverse:
+  httpPort: 80
+  httpsPort: 443
+  redirectHTTP: true
+  acmeEmail: admin@example.com
+  # Frontend client authentication (verify caller certificates):
+  clientCAPaths:
+    - /etc/omniproxy/client-ca.pem
+  clientAuth: require-and-verify
+  backends:
+    - host: app.example.com
+      target: https://internal-svc:8443
+      # Backend mTLS (present a certificate to the upstream):
+      tls:
+        certFile: /etc/certs/client.pem
+        caFile: /etc/certs/internal-ca.pem
+
 capture:
   output: traffic.ndjson
   format: ndjson
   includeHeaders: true
   includeBody: true
   maxBodySize: 1048576
+  skipBinary: true
   filterHeaders:
     - authorization
     - cookie
@@ -369,8 +518,23 @@ filter:
     - "*.css"
     - "*.png"
 
+observability:
+  metrics: false
+  metricsPort: 0        # 0 disables the metrics/health server
+
+storage:
+  databaseURL: ""       # sqlite://path or postgres://...; empty = write to capture output
+  async:
+    queueSize: 10000
+    batchSize: 100
+    workers: 2
+
 upstream: ""
 ```
+
+Generate a fully populated example with `omniproxy config init` (or print one with
+`omniproxy config show`). The `observability` and `storage` sections apply to `serve`; the
+`reverse` section applies to `reverse`; `server`, `mitm`, `capture`, and `filter` are shared.
 
 ## Output Formats
 

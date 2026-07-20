@@ -26,6 +26,12 @@ type Config struct {
 	// Filter configuration
 	Filter FilterConfig `yaml:"filter"`
 
+	// Observability configuration (metrics and health endpoints)
+	Observability ObservabilityConfig `yaml:"observability"`
+
+	// Storage configuration (traffic database and async writer)
+	Storage StorageConfig `yaml:"storage"`
+
 	// Upstream proxy configuration
 	Upstream string `yaml:"upstream,omitempty"`
 }
@@ -66,6 +72,56 @@ type CaptureConfig struct {
 	MaxBodySize int64 `yaml:"maxBodySize"`
 	// FilterHeaders is a list of headers to exclude
 	FilterHeaders []string `yaml:"filterHeaders,omitempty"`
+	// SkipBinary skips capturing binary content (images, videos, etc.)
+	SkipBinary bool `yaml:"skipBinary"`
+}
+
+// ObservabilityConfig holds metrics, tracing, logging, and health configuration.
+// It maps onto observops.Setup, which wires the OpenTelemetry providers and exporters.
+type ObservabilityConfig struct {
+	// Metrics enables the Prometheus pull metrics endpoint (requires MetricsPort)
+	Metrics bool `yaml:"metrics"`
+	// MetricsPort is the port for metrics/health endpoints (0 = disabled)
+	MetricsPort int `yaml:"metricsPort"`
+	// Traces enables distributed tracing (exported when OTLP.Endpoint is set)
+	Traces bool `yaml:"traces"`
+	// Logs exports structured logs via OpenTelemetry (requires OTLP.Endpoint)
+	Logs bool `yaml:"logs"`
+	// TraceSampleRatio is the head sampling ratio for traces (0..1, default 1.0)
+	TraceSampleRatio float64 `yaml:"traceSampleRatio"`
+	// ServiceName identifies this service in telemetry (default "omniproxy")
+	ServiceName string `yaml:"serviceName,omitempty"`
+	// ServiceVersion identifies this build in telemetry
+	ServiceVersion string `yaml:"serviceVersion,omitempty"`
+	// OTLP configures push export to an OpenTelemetry collector.
+	OTLP OTLPConfig `yaml:"otlp"`
+}
+
+// OTLPConfig configures OTLP push export.
+type OTLPConfig struct {
+	// Endpoint is the OTLP gRPC collector address (host:port). Empty disables OTLP push.
+	Endpoint string `yaml:"endpoint,omitempty"`
+	// Insecure sends OTLP over plaintext gRPC (for local collectors without TLS).
+	Insecure bool `yaml:"insecure"`
+}
+
+// StorageConfig holds traffic storage configuration.
+type StorageConfig struct {
+	// DatabaseURL is the database connection string (sqlite://path or postgres://...).
+	// When empty, traffic is written to the capture output file instead.
+	DatabaseURL string `yaml:"databaseURL,omitempty"`
+	// Async tunes the non-blocking traffic writer.
+	Async AsyncConfig `yaml:"async"`
+}
+
+// AsyncConfig tunes the asynchronous traffic store.
+type AsyncConfig struct {
+	// QueueSize is the async traffic queue size
+	QueueSize int `yaml:"queueSize"`
+	// BatchSize is the async batch size
+	BatchSize int `yaml:"batchSize"`
+	// Workers is the number of async workers
+	Workers int `yaml:"workers"`
 }
 
 // FilterConfig holds request/response filtering configuration.
@@ -100,6 +156,12 @@ type ReverseConfig struct {
 	ACMEStaging bool `yaml:"acmeStaging,omitempty"`
 	// RedirectHTTP redirects HTTP to HTTPS
 	RedirectHTTP bool `yaml:"redirectHTTP"`
+	// ClientCAPaths are PEM files holding the CAs used to verify client certificates (mTLS)
+	ClientCAPaths []string `yaml:"clientCAPaths,omitempty"`
+	// ClientAuth controls client certificate verification: none, request, require-any,
+	// verify-if-given, or require-and-verify. Defaults to require-and-verify when
+	// ClientCAPaths is set.
+	ClientAuth string `yaml:"clientAuth,omitempty"`
 }
 
 // BackendConfig holds backend server configuration.
@@ -114,6 +176,20 @@ type BackendConfig struct {
 	AddHeaders map[string]string `yaml:"addHeaders,omitempty"`
 	// HealthCheck is the health check path
 	HealthCheck string `yaml:"healthCheck,omitempty"`
+	// TLS configures the client certificate presented to an HTTPS backend requiring mTLS
+	TLS *BackendTLSConfig `yaml:"tls,omitempty"`
+}
+
+// BackendTLSConfig configures the TLS client used to reach an HTTPS backend.
+type BackendTLSConfig struct {
+	// CertFile is the PEM client certificate to present to the backend
+	CertFile string `yaml:"certFile,omitempty"`
+	// KeyFile is the PEM private key for CertFile (defaults to CertFile if it holds both)
+	KeyFile string `yaml:"keyFile,omitempty"`
+	// CAFile is a PEM bundle of CAs used to verify the backend server certificate
+	CAFile string `yaml:"caFile,omitempty"`
+	// InsecureSkipVerify disables backend certificate verification (UNSAFE; dev only)
+	InsecureSkipVerify bool `yaml:"insecureSkipVerify,omitempty"`
 }
 
 // DefaultConfig returns the default configuration.
@@ -147,8 +223,24 @@ func DefaultConfig() *Config {
 				"x-auth-token",
 				"proxy-authorization",
 			},
+			SkipBinary: true,
 		},
 		Filter: FilterConfig{},
+		Observability: ObservabilityConfig{
+			Metrics:          false,
+			MetricsPort:      0,
+			Traces:           false,
+			Logs:             false,
+			TraceSampleRatio: 1.0,
+			ServiceName:      "omniproxy",
+		},
+		Storage: StorageConfig{
+			Async: AsyncConfig{
+				QueueSize: 10000,
+				BatchSize: 100,
+				Workers:   2,
+			},
+		},
 	}
 }
 
@@ -215,6 +307,25 @@ func ExampleConfig() string {
 	cfg.Filter.IncludeHosts = []string{"api.example.com", "*.example.org"}
 	cfg.Filter.ExcludePaths = []string{"*.js", "*.css", "*.png", "*.jpg"}
 	cfg.MITM.SkipHosts = []string{"*.pinned-app.com"}
+
+	// Observability and storage (team/production modes).
+	cfg.Observability.MetricsPort = 9090
+	cfg.Storage.DatabaseURL = "sqlite://traffic.db"
+
+	// Reverse proxy with frontend and backend mutual TLS.
+	cfg.Reverse.ACMEEmail = "admin@example.com"
+	cfg.Reverse.ClientCAPaths = []string{"/etc/omniproxy/client-ca.pem"}
+	cfg.Reverse.ClientAuth = "require-and-verify"
+	cfg.Reverse.Backends = []BackendConfig{
+		{
+			Host:   "app.example.com",
+			Target: "https://internal-svc:8443",
+			TLS: &BackendTLSConfig{
+				CertFile: "/etc/certs/client.pem",
+				CAFile:   "/etc/certs/internal-ca.pem",
+			},
+		},
+	}
 
 	data, _ := yaml.Marshal(cfg)
 	return string(data)

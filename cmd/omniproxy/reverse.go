@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/grokify/omniproxy/pkg/capture"
+	"github.com/grokify/omniproxy/pkg/config"
 	"github.com/grokify/omniproxy/pkg/reverseproxy"
 	"github.com/spf13/cobra"
 )
@@ -20,6 +22,12 @@ type reverseOptions struct {
 	acmeStaging    bool
 	verbose        bool
 	redirectHTTP   bool
+	clientCAs      []string
+	clientAuth     string
+	backendCert    string
+	backendKey     string
+	backendCA      string
+	backendInsec   bool
 	output         string
 	format         string
 	filterHeader   []string
@@ -31,6 +39,16 @@ type reverseOptions struct {
 	excludePaths   []string
 	includeMethods []string
 	excludeMethods []string
+
+	// Observability options
+	metrics      bool
+	metricsPort  int
+	traces       bool
+	logs         bool
+	otlpEndpoint string
+	otlpInsecure bool
+
+	configPath string
 }
 
 func newReverseCmd() *cobra.Command {
@@ -65,10 +83,17 @@ Examples:
 
 Note: Running on ports 80 and 443 typically requires root/sudo.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runReverse(opts)
+			return runReverse(cmd, opts)
 		},
 	}
 
+	registerReverseFlags(cmd, opts)
+	return cmd
+}
+
+// registerReverseFlags binds the reverse command's flags to opts. It is separated from
+// command construction so tests can bind the same flags to their own opts.
+func registerReverseFlags(cmd *cobra.Command, opts *reverseOptions) {
 	// Port options
 	cmd.Flags().IntVar(&opts.httpPort, "http-port", 80, "HTTP port (for ACME challenges and redirect)")
 	cmd.Flags().IntVar(&opts.httpsPort, "https-port", 443, "HTTPS port")
@@ -84,6 +109,27 @@ Note: Running on ports 80 and 443 typically requires root/sudo.`,
 	// Server options
 	cmd.Flags().BoolVarP(&opts.verbose, "verbose", "v", false, "Enable verbose logging")
 	cmd.Flags().BoolVar(&opts.redirectHTTP, "redirect-http", true, "Redirect HTTP to HTTPS")
+
+	// Client certificate (mTLS) options
+	cmd.Flags().StringSliceVar(&opts.clientCAs, "client-ca", nil, "PEM file of CAs used to verify client certificates (mTLS); repeatable. Every certificate signed by these CAs reaches every backend, so use a CA dedicated to this proxy rather than an organization-wide one")
+	cmd.Flags().StringVar(&opts.clientAuth, "client-auth", "", "Client certificate mode: none, request, require-any, verify-if-given, require-and-verify (default: require-and-verify when --client-ca is set)")
+
+	// Config file
+	cmd.Flags().StringVar(&opts.configPath, "config", "", "Path to a YAML config file; explicitly set flags override its values")
+
+	// Observability options
+	cmd.Flags().BoolVar(&opts.metrics, "metrics", false, "Enable Prometheus metrics (requires --metrics-port)")
+	cmd.Flags().IntVar(&opts.metricsPort, "metrics-port", 0, "Port for metrics/health endpoints (0 = disabled)")
+	cmd.Flags().BoolVar(&opts.traces, "traces", false, "Enable distributed tracing (exported when --otlp-endpoint is set)")
+	cmd.Flags().BoolVar(&opts.logs, "logs", false, "Export structured logs via OpenTelemetry (requires --otlp-endpoint)")
+	cmd.Flags().StringVar(&opts.otlpEndpoint, "otlp-endpoint", "", "OTLP gRPC collector address (host:port) for pushing telemetry")
+	cmd.Flags().BoolVar(&opts.otlpInsecure, "otlp-insecure", false, "Send OTLP over plaintext gRPC (for local collectors)")
+
+	// Backend mutual TLS options (presenting a certificate to an HTTPS backend)
+	cmd.Flags().StringVar(&opts.backendCert, "backend-cert", "", "PEM client certificate to present to HTTPS backends that require mTLS")
+	cmd.Flags().StringVar(&opts.backendKey, "backend-key", "", "PEM private key for --backend-cert (defaults to the certificate file if it contains the key)")
+	cmd.Flags().StringVar(&opts.backendCA, "backend-ca", "", "PEM bundle of CAs used to verify backend server certificates (defaults to the system trust store)")
+	cmd.Flags().BoolVar(&opts.backendInsec, "backend-insecure", false, "Skip verification of backend server certificates (UNSAFE; for self-signed dev backends only)")
 
 	// Output options
 	cmd.Flags().StringVarP(&opts.output, "output", "o", "", "Output file for captured traffic")
@@ -101,42 +147,25 @@ Note: Running on ports 80 and 443 typically requires root/sudo.`,
 	cmd.Flags().StringSliceVar(&opts.excludePaths, "exclude-path", nil, "Exclude requests matching these paths")
 	cmd.Flags().StringSliceVar(&opts.includeMethods, "include-method", nil, "Only capture these HTTP methods")
 	cmd.Flags().StringSliceVar(&opts.excludeMethods, "exclude-method", nil, "Exclude these HTTP methods")
-
-	return cmd
 }
 
-func runReverse(opts *reverseOptions) error {
-	if len(opts.backends) == 0 {
-		return fmt.Errorf("at least one backend is required (--backend host=target)")
+func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
+	ctx := context.Background()
+
+	// A config file, when given, is the base; explicitly-set flags override it.
+	var cfg *config.Config
+	if opts.configPath != "" {
+		var err error
+		cfg, err = config.Load(opts.configPath)
+		if err != nil {
+			return err
+		}
+		applyReverseConfig(cmd, opts, cfg)
 	}
 
-	// Parse backends
-	backends := make([]reverseproxy.Backend, 0, len(opts.backends))
-	for _, b := range opts.backends {
-		host, target, err := parseBackend(b)
-		if err != nil {
-			return fmt.Errorf("invalid backend %q: %w", b, err)
-		}
-
-		backend := reverseproxy.Backend{
-			Host:        host,
-			Target:      target,
-			StripPrefix: opts.stripPrefix,
-		}
-
-		// Parse additional headers
-		if len(opts.addHeader) > 0 {
-			backend.AddHeaders = make(map[string]string)
-			for _, h := range opts.addHeader {
-				key, value, err := parseHeader(h)
-				if err != nil {
-					return fmt.Errorf("invalid header %q: %w", h, err)
-				}
-				backend.AddHeaders[key] = value
-			}
-		}
-
-		backends = append(backends, backend)
+	backends, err := reverseBackends(cmd, opts, cfg)
+	if err != nil {
+		return err
 	}
 
 	// Setup filter
@@ -169,6 +198,14 @@ func runReverse(opts *reverseOptions) error {
 		capturerCfg.Output = outputFile
 		capturerCfg.Filter = filter
 
+		// Body/header capture settings have no flags; take them from the config when present.
+		if cfg != nil {
+			capturerCfg.IncludeHeaders = cfg.Capture.IncludeHeaders
+			capturerCfg.IncludeBody = cfg.Capture.IncludeBody
+			capturerCfg.MaxBodySize = cfg.Capture.MaxBodySize
+			capturerCfg.SkipBinary = cfg.Capture.SkipBinary
+		}
+
 		switch opts.format {
 		case "ndjson":
 			capturerCfg.Format = capture.FormatNDJSON
@@ -197,23 +234,52 @@ func runReverse(opts *reverseOptions) error {
 		}
 	}
 
-	// Setup reverse proxy
-	cfg := &reverseproxy.Config{
-		HTTPPort:     opts.httpPort,
-		HTTPSPort:    opts.httpsPort,
-		Backends:     backends,
-		ACMEEmail:    opts.acmeEmail,
-		ACMECacheDir: opts.acmeCacheDir,
-		ACMEStaging:  opts.acmeStaging,
-		Capturer:     capturer,
-		Verbose:      opts.verbose,
-		RedirectHTTP: opts.redirectHTTP,
+	// Setup observability (metrics, traces, logs) via observops.
+	tset := telemetrySettings{
+		metrics:      opts.metrics,
+		metricsPort:  opts.metricsPort,
+		traces:       opts.traces,
+		logs:         opts.logs,
+		otlpEndpoint: opts.otlpEndpoint,
+		otlpInsecure: opts.otlpInsecure,
+	}
+	if cfg != nil {
+		telemetryFromConfig(&tset, cfg.Observability)
 	}
 
-	rp, err := reverseproxy.New(cfg)
+	obs, obsShutdown, err := setupTelemetry(ctx, tset)
+	if err != nil {
+		return err
+	}
+	defer obsShutdown(ctx)
+
+	// Setup reverse proxy
+	rpCfg := &reverseproxy.Config{
+		HTTPPort:      opts.httpPort,
+		HTTPSPort:     opts.httpsPort,
+		Backends:      backends,
+		ACMEEmail:     opts.acmeEmail,
+		ACMECacheDir:  opts.acmeCacheDir,
+		ACMEStaging:   opts.acmeStaging,
+		Capturer:      capturer,
+		Verbose:       opts.verbose,
+		RedirectHTTP:  opts.redirectHTTP,
+		ClientCAPaths: opts.clientCAs,
+		ClientAuth:    reverseproxy.ClientAuthMode(opts.clientAuth),
+	}
+
+	// Instrument the request path (spans + HTTP server metrics) when telemetry is enabled.
+	if obs != nil && obs.tel != nil {
+		rpCfg.Middleware = obs.tel.Middleware("reverse-proxy")
+	}
+
+	rp, err := reverseproxy.New(rpCfg)
 	if err != nil {
 		return fmt.Errorf("failed to create reverse proxy: %w", err)
 	}
+
+	// Serve metrics and health endpoints if a port is configured.
+	startTelemetryServer(obs, opts.metricsPort)
 
 	// Print startup info
 	fmt.Printf("OmniProxy Reverse Proxy\n")
@@ -233,6 +299,23 @@ func runReverse(opts *reverseOptions) error {
 
 	if opts.redirectHTTP {
 		fmt.Printf("HTTP -> HTTPS redirect enabled\n")
+	}
+
+	if len(opts.clientCAs) > 0 {
+		fmt.Printf("\nClient certificate auth (mTLS): %s\n", rp.ClientAuthMode())
+		for _, ca := range opts.clientCAs {
+			fmt.Printf("  Client CA: %s\n", ca)
+		}
+	}
+
+	if opts.backendCert != "" || opts.backendInsec {
+		fmt.Printf("\nBackend mTLS:\n")
+		if opts.backendCert != "" {
+			fmt.Printf("  Client cert: %s\n", opts.backendCert)
+		}
+		if opts.backendInsec {
+			fmt.Printf("  WARNING: backend certificate verification is DISABLED (--backend-insecure)\n")
+		}
 	}
 
 	if opts.output != "" {
@@ -257,6 +340,59 @@ func runReverse(opts *reverseOptions) error {
 	}
 
 	return rp.ListenAndServe()
+}
+
+// reverseBackends builds the backend list. Explicitly-set --backend flags win; otherwise
+// the config file's backends are used, which alone can express per-backend TLS. A backend
+// must come from one source or the other.
+func reverseBackends(cmd *cobra.Command, opts *reverseOptions, cfg *config.Config) ([]reverseproxy.Backend, error) {
+	if !changed(cmd, "backend") && cfg != nil && len(cfg.Reverse.Backends) > 0 {
+		return reverseBackendsFromConfig(cfg.Reverse.Backends), nil
+	}
+
+	if len(opts.backends) == 0 {
+		return nil, fmt.Errorf("at least one backend is required (--backend host=target or a config file)")
+	}
+
+	// Global backend mTLS options, applied to every flag-defined backend.
+	var backendTLS *reverseproxy.BackendTLS
+	if opts.backendCert != "" || opts.backendKey != "" || opts.backendCA != "" || opts.backendInsec {
+		backendTLS = &reverseproxy.BackendTLS{
+			CertFile:           opts.backendCert,
+			KeyFile:            opts.backendKey,
+			CAFile:             opts.backendCA,
+			InsecureSkipVerify: opts.backendInsec,
+		}
+	}
+
+	// Global additional headers, applied to every flag-defined backend.
+	var addHeaders map[string]string
+	if len(opts.addHeader) > 0 {
+		addHeaders = make(map[string]string, len(opts.addHeader))
+		for _, h := range opts.addHeader {
+			key, value, err := parseHeader(h)
+			if err != nil {
+				return nil, fmt.Errorf("invalid header %q: %w", h, err)
+			}
+			addHeaders[key] = value
+		}
+	}
+
+	backends := make([]reverseproxy.Backend, 0, len(opts.backends))
+	for _, b := range opts.backends {
+		host, target, err := parseBackend(b)
+		if err != nil {
+			return nil, fmt.Errorf("invalid backend %q: %w", b, err)
+		}
+		backends = append(backends, reverseproxy.Backend{
+			Host:        host,
+			Target:      target,
+			StripPrefix: opts.stripPrefix,
+			AddHeaders:  addHeaders,
+			TLS:         backendTLS,
+		})
+	}
+	return backends, nil
 }
 
 // parseBackend parses a backend string like "host=target" into host and target.

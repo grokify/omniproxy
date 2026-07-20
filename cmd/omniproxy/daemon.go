@@ -48,6 +48,10 @@ type daemonOptions struct {
 
 	metricsPort   int
 	enableMetrics bool
+	traces        bool
+	logs          bool
+	otlpEndpoint  string
+	otlpInsecure  bool
 
 	db string
 
@@ -140,6 +144,10 @@ for control operations (status, stop, reload).`,
 
 	cmd.Flags().IntVar(&opts.metricsPort, "metrics-port", 9090, "Metrics/health port")
 	cmd.Flags().BoolVar(&opts.enableMetrics, "metrics", true, "Enable Prometheus metrics")
+	cmd.Flags().BoolVar(&opts.traces, "traces", false, "Enable distributed tracing (exported when --otlp-endpoint is set)")
+	cmd.Flags().BoolVar(&opts.logs, "logs", false, "Export structured logs via OpenTelemetry (requires --otlp-endpoint)")
+	cmd.Flags().StringVar(&opts.otlpEndpoint, "otlp-endpoint", "", "OTLP gRPC collector address (host:port) for pushing telemetry")
+	cmd.Flags().BoolVar(&opts.otlpInsecure, "otlp-insecure", false, "Send OTLP over plaintext gRPC (for local collectors)")
 
 	cmd.Flags().StringVar(&opts.db, "db", "", "Database URL (sqlite://... or postgres://...)")
 
@@ -334,6 +342,18 @@ func buildDaemonArgs(opts *daemonOptions) []string {
 	if opts.enableMetrics {
 		args = append(args, "--metrics")
 	}
+	if opts.traces {
+		args = append(args, "--traces")
+	}
+	if opts.logs {
+		args = append(args, "--logs")
+	}
+	if opts.otlpEndpoint != "" {
+		args = append(args, "--otlp-endpoint", opts.otlpEndpoint)
+	}
+	if opts.otlpInsecure {
+		args = append(args, "--otlp-insecure")
+	}
 
 	for _, h := range opts.skipHosts {
 		args = append(args, "--skip-host", h)
@@ -364,27 +384,20 @@ func runDaemonForeground(opts *daemonOptions) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Setup observability
-	var obs *observability.Provider
-	var health *observability.HealthChecker
-	var err error
-
-	if opts.metricsPort > 0 || opts.enableMetrics {
-		obs, err = observability.NewProvider(&observability.Config{
-			ServiceName:      "omniproxyd",
-			EnablePrometheus: true,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to setup observability: %w", err)
-		}
-		defer func() {
-			if err := obs.Shutdown(ctx); err != nil {
-				fmt.Fprintf(os.Stderr, "observability shutdown error: %v\n", err)
-			}
-		}()
-
-		health = observability.NewHealthChecker()
+	// Setup observability (metrics, traces, logs) via observops.
+	obs, obsShutdown, err := setupTelemetry(ctx, telemetrySettings{
+		metrics:      opts.enableMetrics,
+		metricsPort:  opts.metricsPort,
+		traces:       opts.traces,
+		logs:         opts.logs,
+		otlpEndpoint: opts.otlpEndpoint,
+		otlpInsecure: opts.otlpInsecure,
+		serviceName:  "omniproxyd",
+	})
+	if err != nil {
+		return err
 	}
+	defer obsShutdown(ctx)
 
 	// Setup CA
 	var proxyCA *ca.CA
@@ -434,7 +447,7 @@ func runDaemonForeground(opts *daemonOptions) error {
 	var backendMetrics backend.Metrics
 
 	if obs != nil {
-		backendMetrics = observability.NewBackendMetrics(obs.Metrics)
+		backendMetrics = observability.NewBackendMetrics(obs.metrics)
 	}
 
 	dbDisplay := "none"
@@ -550,20 +563,8 @@ func runDaemonForeground(opts *daemonOptions) error {
 		fmt.Printf("  Database: %s\n", dbDisplay)
 	}
 
-	// Start metrics server
-	if opts.metricsPort > 0 && obs != nil {
-		go func() {
-			mux := observability.NewHealthMux(health, obs)
-			addr := fmt.Sprintf(":%d", opts.metricsPort)
-			if err := observability.ListenAndServe(addr, mux); err != nil {
-				fmt.Fprintf(os.Stderr, "metrics server error: %v\n", err)
-			}
-		}()
-
-		if health != nil {
-			health.SetReady(true)
-		}
-	}
+	// Start metrics/health server
+	startTelemetryServer(obs, opts.metricsPort)
 
 	// Handle signals
 	sigChan := make(chan os.Signal, 1)
@@ -578,8 +579,8 @@ func runDaemonForeground(opts *daemonOptions) error {
 				// Reload logic would go here
 			case syscall.SIGINT, syscall.SIGTERM:
 				fmt.Println("\nShutting down daemon...")
-				if health != nil {
-					health.SetReady(false)
+				if obs != nil && obs.health != nil {
+					obs.health.SetReady(false)
 				}
 				if err := d.Stop(ctx); err != nil {
 					fmt.Fprintf(os.Stderr, "daemon stop error: %v\n", err)

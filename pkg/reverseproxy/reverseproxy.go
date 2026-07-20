@@ -4,9 +4,11 @@ package reverseproxy
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -33,6 +35,8 @@ type Backend struct {
 	AddHeaders map[string]string `yaml:"addHeaders,omitempty"`
 	// HealthCheck is the health check path
 	HealthCheck string `yaml:"healthCheck,omitempty"`
+	// TLS configures the client presented to an HTTPS backend that requires mutual TLS.
+	TLS *BackendTLS `yaml:"tls,omitempty"`
 }
 
 // Config holds reverse proxy configuration.
@@ -55,6 +59,14 @@ type Config struct {
 	Verbose bool
 	// RedirectHTTP redirects HTTP to HTTPS
 	RedirectHTTP bool
+	// ClientCAPaths are PEM files holding the CAs used to verify client certificates (mTLS).
+	ClientCAPaths []string
+	// ClientAuth controls client certificate verification. It defaults to
+	// ClientAuthRequireAndVerify when ClientCAPaths is non-empty, and ClientAuthNone otherwise.
+	ClientAuth ClientAuthMode
+	// Middleware optionally wraps the request-serving handler, e.g. for telemetry. It is
+	// applied on the HTTPS listener, and on the HTTP listener when RedirectHTTP is false.
+	Middleware func(http.Handler) http.Handler
 }
 
 // DefaultConfig returns default reverse proxy configuration.
@@ -74,6 +86,19 @@ type ReverseProxy struct {
 	proxies     map[string]*httputil.ReverseProxy
 	mu          sync.RWMutex
 	capturer    *capture.Capturer
+	clientCAs   *x509.CertPool
+	clientAuth  tls.ClientAuthType
+	// clientAuthMode is the resolved mode, which may differ from Config.ClientAuth
+	// when it was defaulted from ClientCAPaths.
+	clientAuthMode ClientAuthMode
+}
+
+// ClientAuthMode returns the resolved client certificate authentication mode.
+func (rp *ReverseProxy) ClientAuthMode() ClientAuthMode {
+	if rp.clientAuthMode == "" {
+		return ClientAuthNone
+	}
+	return rp.clientAuthMode
 }
 
 // New creates a new reverse proxy with the given configuration.
@@ -92,6 +117,42 @@ func New(cfg *Config) (*ReverseProxy, error) {
 		capturer: cfg.Capturer,
 	}
 
+	// Setup client certificate authentication (mTLS). Configuring client CAs implies
+	// require-and-verify unless an explicit mode says otherwise.
+	clientAuthMode := cfg.ClientAuth
+	if clientAuthMode == "" && len(cfg.ClientCAPaths) > 0 {
+		clientAuthMode = ClientAuthRequireAndVerify
+	}
+
+	clientAuth, err := clientAuthMode.TLSClientAuthType()
+	if err != nil {
+		return nil, err
+	}
+	rp.clientAuth = clientAuth
+	rp.clientAuthMode = clientAuthMode
+
+	if clientAuthMode.RequiresCAPool() && len(cfg.ClientCAPaths) == 0 {
+		return nil, fmt.Errorf("client auth mode %q verifies client certificates but no client CAs were configured", clientAuthMode)
+	}
+
+	// Serving requests on the plain HTTP port would hand backends traffic that never
+	// completed a TLS handshake, bypassing client authentication entirely. Fail closed
+	// rather than silently offering an unauthenticated path to a protected backend.
+	if clientAuthMode.Enabled() && !cfg.RedirectHTTP {
+		return nil, fmt.Errorf("client auth mode %q requires RedirectHTTP, otherwise the HTTP port proxies to backends without verifying client certificates", clientAuthMode)
+	}
+
+	if len(cfg.ClientCAPaths) > 0 {
+		if !clientAuthMode.Enabled() {
+			return nil, fmt.Errorf("client CAs were configured but client auth mode is %q", clientAuthMode)
+		}
+		pool, err := loadClientCAs(cfg.ClientCAPaths)
+		if err != nil {
+			return nil, err
+		}
+		rp.clientCAs = pool
+	}
+
 	// Setup reverse proxies for each backend
 	for _, backend := range cfg.Backends {
 		targetURL, err := url.Parse(backend.Target)
@@ -101,6 +162,18 @@ func New(cfg *Config) (*ReverseProxy, error) {
 
 		proxy := httputil.NewSingleHostReverseProxy(targetURL)
 		proxy.ErrorHandler = rp.errorHandler
+
+		// Present a client certificate to the backend when it requires mutual TLS.
+		if err := backend.TLS.validateForTarget(backend.Target); err != nil {
+			return nil, fmt.Errorf("backend %q: %w", backend.Host, err)
+		}
+		if backend.TLS.configured() {
+			transport, err := backend.TLS.transport()
+			if err != nil {
+				return nil, fmt.Errorf("backend %q: %w", backend.Host, err)
+			}
+			proxy.Transport = transport
+		}
 
 		// Customize director to add headers and strip prefix
 		originalDirector := proxy.Director
@@ -128,7 +201,8 @@ func New(cfg *Config) (*ReverseProxy, error) {
 			}
 		}
 
-		rp.proxies[backend.Host] = proxy
+		// Normalized at registration so lookups match regardless of configured casing.
+		rp.proxies[normalizeHost(backend.Host)] = proxy
 	}
 
 	// Setup ACME certificate manager
@@ -152,6 +226,11 @@ func New(cfg *Config) (*ReverseProxy, error) {
 
 // ServeHTTP implements the http.Handler interface.
 func (rp *ReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Attach the verified client identity, and strip any the caller sent, before the
+	// request is captured or proxied so that both see the authenticated identity rather
+	// than a claimed one.
+	setClientCertHeaders(r)
+
 	// Find matching backend
 	proxy := rp.findProxy(r.Host)
 	if proxy == nil {
@@ -183,32 +262,45 @@ func (rp *ReverseProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// normalizeHost strips any port and lowercases the host, so that matching does not depend
+// on the casing a client happens to send. Hostnames are case-insensitive per RFC 4343.
+func normalizeHost(host string) string {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return strings.ToLower(strings.Trim(host, "[]"))
+}
+
 // findProxy finds the reverse proxy for a given host.
 func (rp *ReverseProxy) findProxy(host string) *httputil.ReverseProxy {
 	rp.mu.RLock()
 	defer rp.mu.RUnlock()
 
-	// Strip port from host
-	if idx := strings.LastIndex(host, ":"); idx > 0 {
-		host = host[:idx]
-	}
+	host = normalizeHost(host)
 
-	// Try exact match first
+	// An exact match always wins over a wildcard.
 	if proxy, ok := rp.proxies[host]; ok {
 		return proxy
 	}
 
-	// Try wildcard matches
+	// Otherwise the most specific wildcard wins. Returning the first match instead would
+	// be nondeterministic: Go randomizes map iteration order, so with both "*.example.com"
+	// and "*.api.example.com" configured, the same hostname would reach different backends
+	// on different requests.
+	var bestPattern string
+	var bestProxy *httputil.ReverseProxy
+
 	for pattern, proxy := range rp.proxies {
-		if strings.HasPrefix(pattern, "*.") {
-			suffix := pattern[1:] // Remove *
-			if strings.HasSuffix(host, suffix) {
-				return proxy
-			}
+		if !strings.HasPrefix(pattern, "*.") {
+			continue
+		}
+		suffix := pattern[1:] // Keep the leading dot so "*.example.com" cannot match "myexample.com"
+		if strings.HasSuffix(host, suffix) && len(pattern) > len(bestPattern) {
+			bestPattern, bestProxy = pattern, proxy
 		}
 	}
 
-	return nil
+	return bestProxy
 }
 
 // errorHandler handles proxy errors.
@@ -222,6 +314,12 @@ func (rp *ReverseProxy) errorHandler(w http.ResponseWriter, r *http.Request, err
 // ListenAndServe starts the reverse proxy server.
 func (rp *ReverseProxy) ListenAndServe() error {
 	errChan := make(chan error, 2)
+
+	// The request-serving handler, optionally wrapped with telemetry middleware.
+	proxyHandler := http.Handler(rp)
+	if rp.config.Middleware != nil {
+		proxyHandler = rp.config.Middleware(proxyHandler)
+	}
 
 	// Start HTTP server
 	go func() {
@@ -242,7 +340,7 @@ func (rp *ReverseProxy) ListenAndServe() error {
 				http.Redirect(w, r, target, http.StatusMovedPermanently)
 			})
 		} else {
-			handler = rp
+			handler = proxyHandler
 		}
 
 		log.Printf("HTTP server listening on %s", httpAddr)
@@ -262,7 +360,7 @@ func (rp *ReverseProxy) ListenAndServe() error {
 
 		server := &http.Server{
 			Addr:              httpsAddr,
-			Handler:           rp,
+			Handler:           proxyHandler,
 			TLSConfig:         rp.TLSConfig(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
@@ -276,12 +374,15 @@ func (rp *ReverseProxy) ListenAndServe() error {
 	return <-errChan
 }
 
-// TLSConfig returns the TLS configuration with ACME support.
+// TLSConfig returns the TLS configuration with ACME support, including client
+// certificate verification (mTLS) when configured.
 func (rp *ReverseProxy) TLSConfig() *tls.Config {
 	return &tls.Config{
 		GetCertificate: rp.certManager.GetCertificate,
 		NextProtos:     []string{"h2", "http/1.1"},
 		MinVersion:     tls.VersionTLS12,
+		ClientAuth:     rp.clientAuth,
+		ClientCAs:      rp.clientCAs,
 	}
 }
 
