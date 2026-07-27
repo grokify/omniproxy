@@ -162,12 +162,16 @@ type ReverseConfig struct {
 	// verify-if-given, or require-and-verify. Defaults to require-and-verify when
 	// ClientCAPaths is set.
 	ClientAuth string `yaml:"clientAuth,omitempty"`
+	// StaticDir serves files from this directory as fallback when no backend matches
+	StaticDir string `yaml:"staticDir,omitempty"`
 }
 
 // BackendConfig holds backend server configuration.
 type BackendConfig struct {
 	// Host is the hostname to match
 	Host string `yaml:"host"`
+	// PathPrefix matches requests by URL path prefix (e.g., "/api"). When set, Host is ignored.
+	PathPrefix string `yaml:"pathPrefix,omitempty"`
 	// Target is the backend URL
 	Target string `yaml:"target"`
 	// StripPrefix removes a path prefix before forwarding
@@ -176,6 +180,8 @@ type BackendConfig struct {
 	AddHeaders map[string]string `yaml:"addHeaders,omitempty"`
 	// HealthCheck is the health check path
 	HealthCheck string `yaml:"healthCheck,omitempty"`
+	// CORSOrigin adds CORS headers to proxied responses (e.g., "*")
+	CORSOrigin string `yaml:"corsOrigin,omitempty"`
 	// TLS configures the client certificate presented to an HTTPS backend requiring mTLS
 	TLS *BackendTLSConfig `yaml:"tls,omitempty"`
 }

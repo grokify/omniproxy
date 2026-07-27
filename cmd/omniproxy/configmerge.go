@@ -48,6 +48,9 @@ func applyReverseConfig(cmd *cobra.Command, opts *reverseOptions, cfg *config.Co
 	if !changed(cmd, "client-auth") {
 		opts.clientAuth = r.ClientAuth
 	}
+	if !changed(cmd, "static") {
+		opts.staticDir = r.StaticDir
+	}
 
 	// Capture and filter settings shared with the serve command's schema.
 	if !changed(cmd, "output") {
@@ -92,10 +95,12 @@ func reverseBackendsFromConfig(backends []config.BackendConfig) []reverseproxy.B
 	for _, b := range backends {
 		rb := reverseproxy.Backend{
 			Host:        b.Host,
+			PathPrefix:  b.PathPrefix,
 			Target:      b.Target,
 			StripPrefix: b.StripPrefix,
 			AddHeaders:  b.AddHeaders,
 			HealthCheck: b.HealthCheck,
+			CORSOrigin:  b.CORSOrigin,
 		}
 		if b.TLS != nil {
 			rb.TLS = &reverseproxy.BackendTLS{
