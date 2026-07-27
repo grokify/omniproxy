@@ -10,6 +10,73 @@
   ],
   "releases": [
     {
+      "version": "v0.3.0",
+      "date": "2026-07-26",
+      "highlights": [
+        {
+          "description": "Local development features for the reverse proxy: path-based routing, CORS support, static file serving, and HTTP-only mode"
+        }
+      ],
+      "added": [
+        {
+          "description": "Path-based backend routing: --backend \"/api=https://...\" routes by URL path instead of hostname, stripping the prefix before forwarding",
+          "commit": "7614544"
+        },
+        {
+          "description": "CORS support: --cors-origin flag adds Access-Control-Allow-* headers to path-based backend responses and handles OPTIONS preflight",
+          "commit": "7614544"
+        },
+        {
+          "description": "Static file fallback: --static flag serves files when no backend matches (SPA support)",
+          "commit": "7614544"
+        },
+        {
+          "description": "HTTP-only mode: omitting --acme-email skips TLS setup entirely for local development",
+          "commit": "7614544"
+        },
+        {
+          "description": "PathPrefix, CORSOrigin fields on Backend and StaticDir on ReverseConfig in the config schema",
+          "commit": "7614544"
+        }
+      ],
+      "documentation": [
+        {
+          "description": "README: Local Development Mode section with path-based routing, CORS, static files, and HTTP-only examples",
+          "commit": "7614544"
+        },
+        {
+          "description": "README: Updated config file example with pathPrefix, corsOrigin, and staticDir",
+          "commit": "7614544"
+        }
+      ],
+      "dependencies": [
+        {
+          "description": "github.com/prometheus/client_golang v1.23.2 -> v1.24.1",
+          "commit": "99f22df"
+        },
+        {
+          "description": "github.com/prometheus/common v0.70.0 -> v0.70.1",
+          "commit": "99f22df"
+        },
+        {
+          "description": "github.com/go-logr/logr v1.4.3 -> v1.4.4",
+          "commit": "99f22df"
+        },
+        {
+          "description": "github.com/go-openapi/inflect v0.21.6 -> v1.0.0",
+          "commit": "99f22df"
+        },
+        {
+          "description": "go.opentelemetry.io/proto/otlp v1.10.0 -> v1.11.0",
+          "commit": "99f22df"
+        },
+        {
+          "description": "google.golang.org/genproto packages to latest",
+          "commit": "99f22df"
+        }
+      ]
+    },
+    {
       "version": "v0.2.0",
       "date": "2026-07-20",
       "highlights": [
