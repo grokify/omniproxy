@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/grokify/omniproxy/pkg/capture"
@@ -33,6 +34,8 @@ type reverseOptions struct {
 	filterHeader   []string
 	stripPrefix    string
 	addHeader      []string
+	staticDir      string
+	corsOrigin     string
 	includeHosts   []string
 	excludeHosts   []string
 	includePaths   []string
@@ -81,7 +84,11 @@ Examples:
   # With traffic capture
   sudo omniproxy reverse --backend "api.example.com=http://localhost:3000" --output traffic.ndjson
 
-Note: Running on ports 80 and 443 typically requires root/sudo.`,
+  # Local dev: path-based proxy + static files (HTTP only, no ACME)
+  omniproxy reverse --http-port 8081 --backend "/api=https://upstream.example.com/path" --static ./public/ --cors-origin "*"
+
+Note: Running on ports 80 and 443 typically requires root/sudo.
+When --acme-email is omitted, the server runs HTTP-only (no TLS) for local development.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runReverse(cmd, opts)
 		},
@@ -139,6 +146,8 @@ func registerReverseFlags(cmd *cobra.Command, opts *reverseOptions) {
 	// Routing options
 	cmd.Flags().StringVar(&opts.stripPrefix, "strip-prefix", "", "Strip path prefix before forwarding")
 	cmd.Flags().StringSliceVar(&opts.addHeader, "add-header", nil, "Headers to add to proxied requests (key=value)")
+	cmd.Flags().StringVar(&opts.staticDir, "static", "", "Serve static files from this directory as fallback")
+	cmd.Flags().StringVar(&opts.corsOrigin, "cors-origin", "", `Add CORS headers to path-based backend responses (e.g., "*")`)
 
 	// Filtering options
 	cmd.Flags().StringSliceVar(&opts.includeHosts, "include-host", nil, "Only capture requests to these hosts")
@@ -266,6 +275,7 @@ func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
 		RedirectHTTP:  opts.redirectHTTP,
 		ClientCAPaths: opts.clientCAs,
 		ClientAuth:    reverseproxy.ClientAuthMode(opts.clientAuth),
+		StaticDir:     opts.staticDir,
 	}
 
 	// Instrument the request path (spans + HTTP server metrics) when telemetry is enabled.
@@ -284,10 +294,21 @@ func runReverse(cmd *cobra.Command, opts *reverseOptions) error {
 	// Print startup info
 	fmt.Printf("OmniProxy Reverse Proxy\n")
 	fmt.Printf("HTTP port: %d\n", opts.httpPort)
-	fmt.Printf("HTTPS port: %d\n", opts.httpsPort)
+	if opts.acmeEmail != "" {
+		fmt.Printf("HTTPS port: %d\n", opts.httpsPort)
+	} else {
+		fmt.Printf("Mode: HTTP-only (no ACME email, skipping TLS)\n")
+	}
 	fmt.Printf("\nBackends:\n")
 	for _, b := range backends {
-		fmt.Printf("  %s -> %s\n", b.Host, b.Target)
+		name := b.Host
+		if b.PathPrefix != "" {
+			name = b.PathPrefix
+		}
+		fmt.Printf("  %s -> %s\n", name, b.Target)
+	}
+	if opts.staticDir != "" {
+		fmt.Printf("  (fallback) -> %s (static files)\n", opts.staticDir)
 	}
 
 	if opts.acmeEmail != "" {
@@ -384,13 +405,19 @@ func reverseBackends(cmd *cobra.Command, opts *reverseOptions, cfg *config.Confi
 		if err != nil {
 			return nil, fmt.Errorf("invalid backend %q: %w", b, err)
 		}
-		backends = append(backends, reverseproxy.Backend{
-			Host:        host,
+		backend := reverseproxy.Backend{
 			Target:      target,
 			StripPrefix: opts.stripPrefix,
 			AddHeaders:  addHeaders,
 			TLS:         backendTLS,
-		})
+		}
+		if strings.HasPrefix(host, "/") {
+			backend.PathPrefix = host
+			backend.CORSOrigin = opts.corsOrigin
+		} else {
+			backend.Host = host
+		}
+		backends = append(backends, backend)
 	}
 	return backends, nil
 }
