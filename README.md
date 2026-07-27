@@ -248,7 +248,11 @@ Start a reverse proxy with automatic TLS via Let's Encrypt:
 omniproxy reverse [flags]
 
 Backend Flags:
-  -b, --backend strings    Backend mapping: host=target (required)
+  -b, --backend strings    Backend mapping: host=target or /path=target (required)
+
+Local Development Flags:
+      --static string      Serve static files from this directory as fallback
+      --cors-origin string Add CORS headers to path-based backend responses (e.g., "*")
 
 ACME Flags:
       --acme-email string  Email for Let's Encrypt registration
@@ -308,6 +312,13 @@ sudo omniproxy reverse \
   --backend "api.example.com=http://localhost:3000" \
   --output traffic.ndjson
 
+# Local development: path-based proxy + static files (HTTP-only, no ACME)
+omniproxy reverse \
+  --http-port 8080 \
+  --backend "/api=https://upstream.example.com" \
+  --static ./public \
+  --cors-origin "*"
+
 # Mutual TLS: require every client to present a certificate signed by your CA
 sudo omniproxy reverse \
   --backend "api.example.com=http://localhost:3000" \
@@ -315,7 +326,30 @@ sudo omniproxy reverse \
   --client-ca /etc/omniproxy/client-ca.pem
 ```
 
-**Note:** Running on ports 80 and 443 typically requires root/sudo.
+**Note:** Running on ports 80 and 443 typically requires root/sudo. When `--acme-email` is
+omitted, the server runs HTTP-only (no TLS) for local development.
+
+#### Local Development Mode
+
+For frontend development, OmniProxy can proxy API requests by path and serve static files as
+a fallback — all without TLS configuration:
+
+```bash
+omniproxy reverse \
+  --http-port 3000 \
+  --backend "/api=https://api.example.com" \
+  --static ./dist \
+  --cors-origin "*"
+```
+
+| Feature | Description |
+|---------|-------------|
+| **Path-based routing** | `--backend "/api=..."` routes by URL path instead of hostname; the path prefix is stripped before forwarding |
+| **Static file fallback** | `--static ./dist` serves files when no backend matches (SPA support) |
+| **CORS headers** | `--cors-origin "*"` adds `Access-Control-Allow-*` headers to proxied responses and handles OPTIONS preflight |
+| **HTTP-only mode** | Omitting `--acme-email` skips TLS entirely — no certificates needed for localhost |
+
+Path-based backends take priority over host-based backends; the longest matching prefix wins.
 
 #### Mutual TLS (mTLS)
 
@@ -485,6 +519,7 @@ reverse:
   httpsPort: 443
   redirectHTTP: true
   acmeEmail: admin@example.com
+  staticDir: ""             # Serve static files as fallback (local dev)
   # Frontend client authentication (verify caller certificates):
   clientCAPaths:
     - /etc/omniproxy/client-ca.pem
@@ -496,6 +531,10 @@ reverse:
       tls:
         certFile: /etc/certs/client.pem
         caFile: /etc/certs/internal-ca.pem
+    # Path-based backend (local dev):
+    - pathPrefix: /api
+      target: https://api.example.com
+      corsOrigin: "*"       # Add CORS headers to responses
 
 capture:
   output: traffic.ndjson
