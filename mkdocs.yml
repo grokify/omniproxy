@@ -1,0 +1,70 @@
+site_name: OmniProxy
+site_description: Universal HTTP/HTTPS proxy with MITM support for traffic capture and analysis
+site_url: https://grokify.github.io/omniproxy/
+repo_url: https://github.com/grokify/omniproxy
+repo_name: grokify/omniproxy
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+  - md_in_html
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: getting-started/installation.md
+      - Quick Start: getting-started/quickstart.md
+  - User Guide:
+      - Forward Proxy: guide/forward-proxy.md
+      - Reverse Proxy: guide/reverse-proxy.md
+      - Local Development: guide/local-dev.md
+      - Mutual TLS: guide/mtls.md
+      - Traffic Capture: guide/traffic-capture.md
+      - Configuration: guide/configuration.md
+  - Reference:
+      - CLI Commands: reference/cli.md
+      - Configuration File: reference/config-file.md
+      - Metrics: reference/metrics.md
+  - Deployment:
+      - Docker: deployment/docker.md
+      - Production: deployment/production.md
+  - Releases:
+      - v0.3.0: releases/v0.3.0.md
+      - v0.2.0: releases/v0.2.0.md
+      - v0.1.0: releases/v0.1.0.md
+      - Changelog: releases/changelog.md
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/grokify/omniproxy
