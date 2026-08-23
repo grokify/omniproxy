@@ -7,7 +7,7 @@ require (
 	github.com/elazarl/goproxy v1.8.5
 	github.com/grokify/mogo v0.74.6
 	github.com/lib/pq v1.12.3
-	github.com/mattn/go-sqlite3 v1.14.48
+	github.com/mattn/go-sqlite3 v1.14.49
 	github.com/plexusone/omniobserve v0.12.0
 	github.com/prometheus/client_golang v1.24.1
 	github.com/spf13/cobra v1.10.2
